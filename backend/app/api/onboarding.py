@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,22 +12,22 @@ from app.api.auth import AuthenticatedMember, get_authenticated_member
 from app.core.config import Settings, get_settings
 from app.db import get_session
 from app.models import ConsentRecord, LinkedIdentity, Profile, ProfileFieldProvenance
-from app.services.bridge_score import calculate_score
 from app.schemas import (
+    ActivePolicy,
     ConsentReceipt,
     ConsentUpdate,
-    ActivePolicy,
     OnboardingStatus,
     ProfileFieldSource,
     ProfileResponse,
     ProfileUpdate,
 )
+from app.services.bridge_score import calculate_score
 
 router = APIRouter(prefix="/me", tags=["onboarding"])
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _get_or_create_profile(session: AsyncSession, user_id: UUID) -> Profile:
@@ -38,7 +39,9 @@ async def _get_or_create_profile(session: AsyncSession, user_id: UUID) -> Profil
     return profile
 
 
-def _profile_response(profile: Profile, provenance_rows: list[ProfileFieldProvenance]) -> ProfileResponse:
+def _profile_response(
+    profile: Profile, provenance_rows: list[ProfileFieldProvenance]
+) -> ProfileResponse:
     return ProfileResponse(
         user_id=profile.user_id,
         full_name=profile.full_name,
@@ -49,14 +52,14 @@ def _profile_response(profile: Profile, provenance_rows: list[ProfileFieldProven
         years_experience=profile.years_experience,
         location=profile.location,
         timezone=profile.timezone,
-        work_history=profile.work_history or [],
-        education=profile.education or [],
+        work_history=cast(Any, profile.work_history or []),
+        education=cast(Any, profile.education or []),
         skills=profile.skills or [],
         projects=profile.projects or [],
         achievements=profile.achievements or [],
         certifications=profile.certifications or [],
-        portfolio_links=profile.portfolio_links or [],
-        visibility=profile.visibility,
+        portfolio_links=cast(Any, profile.portfolio_links or []),
+        visibility=cast(Any, profile.visibility),
         confirmed_at=profile.confirmed_at,
         published_at=profile.published_at,
         updated_at=profile.updated_at,
@@ -79,15 +82,23 @@ async def onboarding_status(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> OnboardingStatus:
-    consent_rows = list(await session.scalars(
-        select(ConsentRecord).where(
-            ConsentRecord.user_id == member.user.id,
-            ConsentRecord.consent_type.in_(["TERMS", "PRIVACY"]),
+    consent_rows = list(
+        await session.scalars(
+            select(ConsentRecord).where(
+                ConsentRecord.user_id == member.user.id,
+                ConsentRecord.consent_type.in_(["TERMS", "PRIVACY"]),
+            )
         )
-    ))
+    )
     required = {row.consent_type: row.policy_version for row in consent_rows}
-    terms_ok = bool(settings.terms_policy_version) and required.get("TERMS") == settings.terms_policy_version
-    privacy_ok = bool(settings.privacy_policy_version) and required.get("PRIVACY") == settings.privacy_policy_version
+    terms_ok = (
+        bool(settings.terms_policy_version)
+        and required.get("TERMS") == settings.terms_policy_version
+    )
+    privacy_ok = (
+        bool(settings.privacy_policy_version)
+        and required.get("PRIVACY") == settings.privacy_policy_version
+    )
     profile = await session.get(Profile, member.user.id)
     identity_rows = await session.scalars(
         select(LinkedIdentity.provider).where(LinkedIdentity.user_id == member.user.id)
@@ -98,7 +109,12 @@ async def onboarding_status(
         profile_started=profile is not None
         and any(
             value is not None
-            for value in (profile.full_name, profile.headline, profile.current_role, profile.summary)
+            for value in (
+                profile.full_name,
+                profile.headline,
+                profile.current_role,
+                profile.summary,
+            )
         ),
         profile_confirmed=profile is not None and profile.confirmed_at is not None,
         profile_published=profile is not None and profile.published_at is not None,
@@ -112,15 +128,31 @@ async def active_consent_policies(
     settings: Settings = Depends(get_settings),
 ) -> list[ActivePolicy]:
     if not all(
-        (settings.terms_policy_version, settings.terms_policy_url, settings.privacy_policy_version, settings.privacy_policy_url)
+        (
+            settings.terms_policy_version,
+            settings.terms_policy_url,
+            settings.privacy_policy_version,
+            settings.privacy_policy_url,
+        )
     ):
         raise HTTPException(
             status_code=503,
-            detail={"code": "legal_policy_not_configured", "message": "Current Terms and Privacy documents are not configured."},
+            detail={
+                "code": "legal_policy_not_configured",
+                "message": "Current Terms and Privacy documents are not configured.",
+            },
         )
     return [
-        ActivePolicy(policy_type="TERMS", version=settings.terms_policy_version, url=settings.terms_policy_url),
-        ActivePolicy(policy_type="PRIVACY", version=settings.privacy_policy_version, url=settings.privacy_policy_url),
+        ActivePolicy(
+            policy_type="TERMS",
+            version=cast(Any, settings.terms_policy_version),
+            url=cast(Any, settings.terms_policy_url),
+        ),
+        ActivePolicy(
+            policy_type="PRIVACY",
+            version=cast(Any, settings.privacy_policy_version),
+            url=cast(Any, settings.privacy_policy_url),
+        ),
     ]
 
 
@@ -134,12 +166,18 @@ async def record_consents(
     if not body.accept_terms or not body.accept_privacy:
         raise HTTPException(
             status_code=400,
-            detail={"code": "required_consent_missing", "message": "Terms and Privacy acceptance are required."},
+            detail={
+                "code": "required_consent_missing",
+                "message": "Terms and Privacy acceptance are required.",
+            },
         )
     if not settings.terms_policy_version or not settings.privacy_policy_version:
         raise HTTPException(
             status_code=503,
-            detail={"code": "legal_policy_not_configured", "message": "Current Terms and Privacy documents are not configured."},
+            detail={
+                "code": "legal_policy_not_configured",
+                "message": "Current Terms and Privacy documents are not configured.",
+            },
         )
 
     requested: list[tuple[str, str, str | None]] = [
@@ -155,7 +193,10 @@ async def record_consents(
     if any(not version for _, version, _ in requested):
         raise HTTPException(
             status_code=503,
-            detail={"code": "import_consent_not_configured", "message": "Import consent wording is not configured."},
+            detail={
+                "code": "import_consent_not_configured",
+                "message": "Import consent wording is not configured.",
+            },
         )
 
     receipts: list[ConsentReceipt] = []
@@ -196,9 +237,7 @@ async def read_profile(
     profile = await _get_or_create_profile(session, member.user.id)
     provenance = list(
         await session.scalars(
-            select(ProfileFieldProvenance).where(
-                ProfileFieldProvenance.user_id == member.user.id
-            )
+            select(ProfileFieldProvenance).where(ProfileFieldProvenance.user_id == member.user.id)
         )
     )
     await session.commit()
@@ -246,9 +285,7 @@ async def update_profile(
     await session.refresh(profile, attribute_names=["updated_at"])
     provenance_rows = list(
         await session.scalars(
-            select(ProfileFieldProvenance).where(
-                ProfileFieldProvenance.user_id == member.user.id
-            )
+            select(ProfileFieldProvenance).where(ProfileFieldProvenance.user_id == member.user.id)
         )
     )
     await session.commit()
@@ -265,7 +302,10 @@ async def confirm_profile(
     if not profile.full_name or not profile.headline:
         raise HTTPException(
             status_code=400,
-            detail={"code": "profile_incomplete", "message": "Add your name and professional headline before confirming."},
+            detail={
+                "code": "profile_incomplete",
+                "message": "Add your name and professional headline before confirming.",
+            },
         )
     incomplete_work = any(
         not str(item.get("role", "")).strip() or not str(item.get("company", "")).strip()
@@ -277,33 +317,49 @@ async def confirm_profile(
     if incomplete_work or incomplete_education:
         raise HTTPException(
             status_code=400,
-            detail={"code": "profile_entry_incomplete", "message": "Complete or remove unfinished work and education entries."},
+            detail={
+                "code": "profile_entry_incomplete",
+                "message": "Complete or remove unfinished work and education entries.",
+            },
         )
     unreviewed_import = await session.scalar(
-        select(ProfileFieldProvenance.id).where(
+        select(ProfileFieldProvenance.id)
+        .where(
             ProfileFieldProvenance.user_id == member.user.id,
             ProfileFieldProvenance.source_type != "MANUAL",
             ProfileFieldProvenance.user_confirmed.is_(False),
-        ).limit(1)
+        )
+        .limit(1)
     )
     if unreviewed_import is not None:
         raise HTTPException(
             status_code=400,
-            detail={"code": "profile_review_required", "message": "Review every imported profile field before confirming."},
+            detail={
+                "code": "profile_review_required",
+                "message": "Review every imported profile field before confirming.",
+            },
         )
     imported_field = await session.scalar(
-        select(ProfileFieldProvenance.id).where(
+        select(ProfileFieldProvenance.id)
+        .where(
             ProfileFieldProvenance.user_id == member.user.id,
             ProfileFieldProvenance.source_type != "MANUAL",
-        ).limit(1)
+        )
+        .limit(1)
     )
     if imported_field is not None:
         if not settings.terms_policy_version or not settings.privacy_policy_version:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "legal_policy_not_configured", "message": "Current Terms and Privacy documents are not configured."},
+                detail={
+                    "code": "legal_policy_not_configured",
+                    "message": "Current Terms and Privacy documents are not configured.",
+                },
             )
-        required_types = {"TERMS": settings.terms_policy_version, "PRIVACY": settings.privacy_policy_version}
+        required_types = {
+            "TERMS": settings.terms_policy_version,
+            "PRIVACY": settings.privacy_policy_version,
+        }
         for consent_type, version in required_types.items():
             consent = await session.scalar(
                 select(ConsentRecord).where(
@@ -315,14 +371,15 @@ async def confirm_profile(
             if consent is None:
                 raise HTTPException(
                     status_code=403,
-                    detail={"code": "required_consent_missing", "message": "Accept the current Terms and Privacy policy before importing data."},
+                    detail={
+                        "code": "required_consent_missing",
+                        "message": "Accept the current Terms and Privacy policy before importing data.",
+                    },
                 )
     profile.confirmed_at = _now()
     provenance = list(
         await session.scalars(
-            select(ProfileFieldProvenance).where(
-                ProfileFieldProvenance.user_id == member.user.id
-            )
+            select(ProfileFieldProvenance).where(ProfileFieldProvenance.user_id == member.user.id)
         )
     )
     for row in provenance:

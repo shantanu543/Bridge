@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 
 class BoundedSession(requests.Session):
-    def request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+    def request(self, method: str, url: str | bytes, **kwargs: Any) -> requests.Response:  # type: ignore[override]
         timeout = kwargs.get("timeout")
         kwargs["timeout"] = min(timeout, 5.0) if isinstance(timeout, (int, float)) else 5.0
         return super().request(method, url, **kwargs)

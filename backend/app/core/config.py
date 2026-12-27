@@ -36,9 +36,13 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = Field(default=30, ge=1, le=90)
     terms_policy_version: str | None = Field(default=None, validation_alias="TERMS_POLICY_VERSION")
     terms_policy_url: str | None = Field(default=None, validation_alias="TERMS_POLICY_URL")
-    privacy_policy_version: str | None = Field(default=None, validation_alias="PRIVACY_POLICY_VERSION")
+    privacy_policy_version: str | None = Field(
+        default=None, validation_alias="PRIVACY_POLICY_VERSION"
+    )
     privacy_policy_url: str | None = Field(default=None, validation_alias="PRIVACY_POLICY_URL")
-    import_consent_version: str | None = Field(default=None, validation_alias="IMPORT_CONSENT_VERSION")
+    import_consent_version: str | None = Field(
+        default=None, validation_alias="IMPORT_CONSENT_VERSION"
+    )
 
     @model_validator(mode="after")
     def validate_production_auth_configuration(self) -> "Settings":

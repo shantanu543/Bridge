@@ -4,8 +4,8 @@ Revision ID: 20261104_0001
 Revises:
 """
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "20261104_0001"
@@ -21,8 +21,12 @@ def upgrade() -> None:
         sa.Column("email", sa.String(320), unique=True),
         sa.Column("account_status", sa.String(24), nullable=False, server_default="active"),
         sa.Column("email_verified_at", sa.DateTime(timezone=True)),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
         sa.Column("deleted_at", sa.DateTime(timezone=True)),
     )
     op.create_table(
@@ -38,11 +42,15 @@ def upgrade() -> None:
         sa.Column("issuer", sa.String(512), nullable=False),
         sa.Column("subject", sa.String(512), nullable=False),
         sa.Column("provider_email", sa.String(320)),
-        sa.Column("provider_email_verified", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column(
+            "provider_email_verified", sa.Boolean(), nullable=False, server_default=sa.false()
+        ),
         sa.Column("access_token_ciphertext", sa.LargeBinary()),
         sa.Column("refresh_token_ciphertext", sa.LargeBinary()),
         sa.Column("token_expires_at", sa.DateTime(timezone=True)),
-        sa.Column("connected_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "connected_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
         sa.UniqueConstraint("issuer", "subject", name="uq_linked_identity_issuer_subject"),
     )
     op.create_index("ix_linked_identities_user_id", "linked_identities", ["user_id"])
@@ -57,9 +65,13 @@ def upgrade() -> None:
         ),
         sa.Column("consent_type", sa.String(48), nullable=False),
         sa.Column("policy_version", sa.String(64), nullable=False),
-        sa.Column("accepted_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "accepted_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
         sa.Column("provider", sa.String(32)),
-        sa.UniqueConstraint("user_id", "consent_type", "policy_version", name="uq_consent_user_type_version"),
+        sa.UniqueConstraint(
+            "user_id", "consent_type", "policy_version", name="uq_consent_user_type_version"
+        ),
     )
     op.create_index("ix_consent_records_user_id", "consent_records", ["user_id"])
     op.create_table(
@@ -78,17 +90,45 @@ def upgrade() -> None:
         sa.Column("years_experience", sa.Integer()),
         sa.Column("location", sa.String(160)),
         sa.Column("timezone", sa.String(64)),
-        sa.Column("work_history", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("education", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("skills", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("projects", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("achievements", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("certifications", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
-        sa.Column("portfolio_links", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
+        sa.Column(
+            "work_history",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column(
+            "education", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")
+        ),
+        sa.Column(
+            "skills", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")
+        ),
+        sa.Column(
+            "projects", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")
+        ),
+        sa.Column(
+            "achievements",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column(
+            "certifications",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+        sa.Column(
+            "portfolio_links",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
         sa.Column("visibility", sa.String(24), nullable=False, server_default="private"),
         sa.Column("confirmed_at", sa.DateTime(timezone=True)),
         sa.Column("published_at", sa.DateTime(timezone=True)),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_table(
         "profile_field_provenance",
@@ -121,7 +161,9 @@ def upgrade() -> None:
         sa.Column("content_type", sa.String(128), nullable=False),
         sa.Column("file_size", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(24), nullable=False, server_default="pending_upload"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
         sa.Column("deleted_at", sa.DateTime(timezone=True)),
     )
     op.create_index("ix_resume_assets_user_id", "resume_assets", ["user_id"])
@@ -137,8 +179,12 @@ def upgrade() -> None:
         sa.Column("source_type", sa.String(24), nullable=False),
         sa.Column("status", sa.String(24), nullable=False, server_default="queued"),
         sa.Column("failure_code", sa.String(64)),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_index("ix_profile_import_jobs_user_id", "profile_import_jobs", ["user_id"])
     op.create_table(
@@ -150,13 +196,19 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("password_hash", sa.String(512), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_table(
         "auth_challenges",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("purpose", sa.String(32), nullable=False),
-        sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("bridge_users.id", ondelete="CASCADE")),
+        sa.Column(
+            "user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        ),
         sa.Column("subject_hash", sa.String(64)),
         sa.Column("code_hash", sa.String(64), nullable=False),
         sa.Column("nonce_hash", sa.String(64)),
@@ -164,7 +216,9 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("consumed_at", sa.DateTime(timezone=True)),
         sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_index("ix_auth_challenges_subject_hash", "auth_challenges", ["subject_hash"])
     op.create_table(
@@ -181,7 +235,9 @@ def upgrade() -> None:
         sa.Column("refresh_token_hash", sa.String(64), unique=True, nullable=False),
         sa.Column("access_expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("refresh_expires_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
         sa.Column("last_used_at", sa.DateTime(timezone=True)),
         sa.Column("revoked_at", sa.DateTime(timezone=True)),
         sa.Column("device_label", sa.String(120)),
@@ -196,7 +252,9 @@ def upgrade() -> None:
             sa.ForeignKey("user_sessions.id", ondelete="CASCADE"),
             nullable=False,
         ),
-        sa.Column("used_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "used_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+        ),
     )
     op.create_table(
         "rate_limit_buckets",

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
+from app.models import BridgeScoreSnapshot, Profile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models import BridgeScoreSnapshot, Profile
 
 MODEL_VERSION = "evidence-completeness-v1"
 
@@ -43,11 +42,15 @@ def member_suggestions(evidence: dict[str, bool]) -> list[str]:
     return _suggestions(evidence)
 
 
-async def calculate_score(session: AsyncSession, user_id: UUID, profile: Profile) -> BridgeScoreSnapshot:
-    now = datetime.now(timezone.utc)
+async def calculate_score(
+    session: AsyncSession, user_id: UUID, profile: Profile
+) -> BridgeScoreSnapshot:
+    now = datetime.now(UTC)
     evidence = _evidence(profile)
     has_minimum_evidence = evidence["professional_identity"] and sum(evidence.values()) >= 3
-    state = "CALCULATED" if profile.confirmed_at is not None and has_minimum_evidence else "NOT_READY"
+    state = (
+        "CALCULATED" if profile.confirmed_at is not None and has_minimum_evidence else "NOT_READY"
+    )
     score: int | None = None
     if state == "CALCULATED":
         # Stable completeness score. Missing optional provider sources never reduce it.
@@ -68,7 +71,12 @@ async def calculate_score(session: AsyncSession, user_id: UUID, profile: Profile
         .limit(1)
     )
     # Keep history quiet when the result and internal evidence have not changed.
-    if latest and latest.state == state and latest.score == score and latest.internal_dimensions == evidence:
+    if (
+        latest
+        and latest.state == state
+        and latest.score == score
+        and latest.internal_dimensions == evidence
+    ):
         return latest
     snapshot = BridgeScoreSnapshot(
         user_id=user_id,

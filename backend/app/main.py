@@ -1,5 +1,5 @@
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -11,10 +11,10 @@ from starlette.responses import Response
 
 from app.api.auth import router as auth_router
 from app.api.community import router as community_router
+from app.api.moderation import router as moderation_router
 from app.api.onboarding import router as onboarding_router
 from app.api.passport import router as passport_router
 from app.api.privacy import router as privacy_router
-from app.api.moderation import router as moderation_router
 from app.api.social_spaces import router as social_spaces_router
 from app.core.config import get_settings
 from app.db import create_engine, create_session_factory, database_is_ready
@@ -63,7 +63,7 @@ async def add_request_id(
 
 @app.exception_handler(StarletteHTTPException)
 async def http_error_response(request: Request, error: StarletteHTTPException) -> JSONResponse:
-    detail = error.detail if isinstance(error.detail, dict) else {}
+    detail: dict = error.detail if isinstance(error.detail, dict) else {}
     return JSONResponse(
         status_code=error.status_code,
         headers=error.headers,
@@ -84,7 +84,10 @@ async def validation_error_response(
     error: RequestValidationError,
 ) -> JSONResponse:
     fields = [
-        {"field": ".".join(str(part) for part in item.get("loc", ())), "message": item.get("msg", "Invalid value.")}
+        {
+            "field": ".".join(str(part) for part in item.get("loc", ())),
+            "message": item.get("msg", "Invalid value."),
+        }
         for item in error.errors()
     ]
     return JSONResponse(

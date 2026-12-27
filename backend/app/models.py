@@ -15,7 +15,8 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PostgresUUID
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -45,11 +46,15 @@ class BridgeUser(Base):
 
 class LinkedIdentity(Base):
     __tablename__ = "linked_identities"
-    __table_args__ = (UniqueConstraint("issuer", "subject", name="uq_linked_identity_issuer_subject"),)
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", name="uq_linked_identity_issuer_subject"),
+    )
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     issuer: Mapped[str] = mapped_column(String(512), nullable=False)
@@ -76,7 +81,9 @@ class ConsentRecord(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     consent_type: Mapped[str] = mapped_column(String(48), nullable=False)
     policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -92,7 +99,9 @@ class Profile(Base):
     __tablename__ = "profiles"
 
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
     )
     full_name: Mapped[str | None] = mapped_column(String(160))
     headline: Mapped[str | None] = mapped_column(String(240))
@@ -108,7 +117,9 @@ class Profile(Base):
     education: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
-    skills: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    skills: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     projects: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
@@ -122,7 +133,9 @@ class Profile(Base):
         JSONB, nullable=False, default=list, server_default="[]"
     )
     visibility: Mapped[str] = mapped_column(String(24), nullable=False, default="private")
-    score_visibility: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    score_visibility: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
@@ -141,7 +154,9 @@ class ProfileFieldProvenance(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("profiles.user_id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("profiles.user_id", ondelete="CASCADE"),
+        nullable=False,
     )
     field_key: Mapped[str] = mapped_column(String(128), nullable=False)
     source_type: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -158,7 +173,9 @@ class ResumeAsset(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     object_key: Mapped[str] = mapped_column(String(1024), unique=True, nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -175,7 +192,9 @@ class ImportJob(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     source_type: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
@@ -192,7 +211,9 @@ class PasswordCredential(Base):
     __tablename__ = "password_credentials"
 
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
     )
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -226,7 +247,9 @@ class UserSession(Base):
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     family_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), nullable=False)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     access_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
@@ -245,7 +268,9 @@ class RefreshTokenHistory(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     session_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("user_sessions.id", ondelete="CASCADE"),
+        nullable=False,
     )
     used_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -270,7 +295,9 @@ class BridgeScoreSnapshot(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     state: Mapped[str] = mapped_column(String(24), nullable=False)
     score: Mapped[int | None] = mapped_column(Integer)
@@ -285,7 +312,9 @@ class VerificationReview(Base):
     __tablename__ = "verification_reviews"
 
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
     )
     state: Mapped[str] = mapped_column(String(24), nullable=False, default="NOT_STARTED")
     requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -300,7 +329,9 @@ class ProfessionalIntent(Base):
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     label: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
-    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
 
 
 class MemberIntent(Base):
@@ -309,25 +340,45 @@ class MemberIntent(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     intent_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("professional_intents.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("professional_intents.id", ondelete="CASCADE"),
+        nullable=False,
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class ConnectionRequest(Base):
     __tablename__ = "connection_requests"
-    __table_args__ = (UniqueConstraint("requester_id", "recipient_id", name="uq_connection_direction"),)
+    __table_args__ = (
+        UniqueConstraint("requester_id", "recipient_id", name="uq_connection_direction"),
+    )
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    requester_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    recipient_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    requester_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    recipient_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     note: Mapped[str | None] = mapped_column(String(500))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class MemberBlock(Base):
@@ -335,9 +386,19 @@ class MemberBlock(Base):
     __table_args__ = (UniqueConstraint("blocker_id", "blocked_id", name="uq_member_block"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    blocker_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    blocked_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    blocker_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    blocked_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class DirectConversation(Base):
@@ -345,19 +406,39 @@ class DirectConversation(Base):
     __table_args__ = (UniqueConstraint("member_low_id", "member_high_id", name="uq_direct_pair"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    member_low_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    member_high_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    member_low_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    member_high_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class DirectMessage(Base):
     __tablename__ = "direct_messages"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    conversation_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("direct_conversations.id", ondelete="CASCADE"), nullable=False)
-    sender_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("direct_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    sender_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class Cohort(Base):
@@ -368,8 +449,14 @@ class Cohort(Base):
     topic: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     visibility: Mapped[str] = mapped_column(String(16), nullable=False, default="PUBLIC")
-    created_by: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_by: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class CohortMembership(Base):
@@ -377,21 +464,37 @@ class CohortMembership(Base):
     __table_args__ = (UniqueConstraint("cohort_id", "user_id", name="uq_cohort_member"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    cohort_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("cohorts.id", ondelete="CASCADE"), nullable=False)
-    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    cohort_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("cohorts.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="MEMBER")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
-    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class CohortPost(Base):
     __tablename__ = "cohort_posts"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    cohort_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("cohorts.id", ondelete="CASCADE"), nullable=False)
-    author_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    cohort_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("cohorts.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class Pod(Base):
@@ -404,8 +507,14 @@ class Pod(Base):
     discoverable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    created_by: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_by: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class PodMembership(Base):
@@ -413,65 +522,109 @@ class PodMembership(Base):
     __table_args__ = (UniqueConstraint("pod_id", "user_id", name="uq_pod_member"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    pod_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False)
-    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    pod_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="MEMBER")
-    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class PodMessage(Base):
     __tablename__ = "pod_messages"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    pod_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False)
-    sender_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    pod_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    sender_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class ReferralRequest(Base):
     __tablename__ = "referral_requests"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    requester_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    recipient_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    requester_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    recipient_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     company: Mapped[str] = mapped_column(String(160), nullable=False)
     role: Mapped[str] = mapped_column(String(160), nullable=False)
     message: Mapped[str] = mapped_column(String(2000), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="SENT")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class MemberReport(Base):
     __tablename__ = "member_reports"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    reporter_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
-    reported_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    reporter_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    reported_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     reason: Mapped[str] = mapped_column(String(40), nullable=False)
     details: Mapped[str | None] = mapped_column(String(2000))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class BridgeNotification(Base):
     __tablename__ = "bridge_notifications"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     body: Mapped[str] = mapped_column(String(500), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class ReferralPreference(Base):
     __tablename__ = "referral_preferences"
 
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
     )
     accepts_requests: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     monthly_cap: Mapped[int | None] = mapped_column(Integer)
@@ -482,13 +635,17 @@ class PersonalDataExport(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="QUEUED")
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     download_hash: Mapped[str | None] = mapped_column(String(64))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class AccountDeletionRequest(Base):
@@ -496,11 +653,15 @@ class AccountDeletionRequest(Base):
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
-        PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"),
-        nullable=False, unique=True
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="COMPLETED")
-    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -509,20 +670,38 @@ class PodInvitation(Base):
     __table_args__ = (UniqueConstraint("pod_id", "invitee_id", name="uq_pod_invitee"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    pod_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False)
-    invitee_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    pod_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    invitee_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class CohortComment(Base):
     __tablename__ = "cohort_comments"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    post_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("cohort_posts.id", ondelete="CASCADE"), nullable=False)
-    author_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    post_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("cohort_posts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    author_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class CohortReaction(Base):
@@ -530,33 +709,63 @@ class CohortReaction(Base):
     __table_args__ = (UniqueConstraint("post_id", "user_id", name="uq_cohort_reaction"),)
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    post_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("cohort_posts.id", ondelete="CASCADE"), nullable=False)
-    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    post_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("cohort_posts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
 
 
 class ModerationReviewer(Base):
     __tablename__ = "moderation_reviewers"
 
-    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
 
 
 class ModerationDecision(Base):
     __tablename__ = "moderation_decisions"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    report_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("member_reports.id", ondelete="CASCADE"), nullable=False)
-    reviewer_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    report_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("member_reports.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    reviewer_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     outcome: Mapped[str] = mapped_column(String(24), nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class PodResource(Base):
     __tablename__ = "pod_resources"
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
-    pod_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False)
-    author_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    pod_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     url: Mapped[str] = mapped_column(String(2048), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

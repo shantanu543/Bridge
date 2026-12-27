@@ -1,12 +1,12 @@
 """Grant or revoke reviewer access using an authorized database operator account."""
+
 import argparse
 import asyncio
 from uuid import UUID
 
-from sqlalchemy import delete
-
 from app.db import create_engine, create_session_factory
 from app.models import BridgeUser, ModerationReviewer
+from sqlalchemy import delete
 
 
 async def main(user_id: UUID, revoke: bool) -> None:
@@ -17,7 +17,9 @@ async def main(user_id: UUID, revoke: bool) -> None:
             if not user or user.account_status != "active":
                 raise SystemExit("An active Bridge account is required.")
             if revoke:
-                await session.execute(delete(ModerationReviewer).where(ModerationReviewer.user_id == user_id))
+                await session.execute(
+                    delete(ModerationReviewer).where(ModerationReviewer.user_id == user_id)
+                )
             elif not await session.get(ModerationReviewer, user_id):
                 session.add(ModerationReviewer(user_id=user_id))
             await session.commit()

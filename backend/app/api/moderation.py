@@ -1,4 +1,5 @@
 """Restricted moderation queue for authorized reviewers."""
+
 from typing import Literal
 from uuid import UUID
 
@@ -19,7 +20,9 @@ async def reviewer(
     session: AsyncSession = Depends(get_session),
 ) -> AuthenticatedMember:
     if await session.get(ModerationReviewer, member.user.id) is None:
-        raise HTTPException(403, detail={"code": "reviewer_required", "message": "Reviewer access required."})
+        raise HTTPException(
+            403, detail={"code": "reviewer_required", "message": "Reviewer access required."}
+        )
     return member
 
 
@@ -33,21 +36,38 @@ async def queue(
     member: AuthenticatedMember = Depends(reviewer),
     session: AsyncSession = Depends(get_session),
 ) -> list[dict]:
-    rows = await session.scalars(select(MemberReport).where(MemberReport.status == "OPEN")
-        .order_by(MemberReport.created_at).limit(100))
-    return [{"id": r.id, "reported_id": r.reported_id, "reason": r.reason,
-             "details": r.details, "created_at": r.created_at} for r in rows]
+    rows = await session.scalars(
+        select(MemberReport)
+        .where(MemberReport.status == "OPEN")
+        .order_by(MemberReport.created_at)
+        .limit(100)
+    )
+    return [
+        {
+            "id": r.id,
+            "reported_id": r.reported_id,
+            "reason": r.reason,
+            "details": r.details,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
 
 
 @router.post("/reports/{report_id}/decision")
 async def decide(
-    report_id: UUID, body: Decision,
+    report_id: UUID,
+    body: Decision,
     member: AuthenticatedMember = Depends(reviewer),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    report = await session.scalar(select(MemberReport).where(MemberReport.id == report_id).with_for_update())
+    report = await session.scalar(
+        select(MemberReport).where(MemberReport.id == report_id).with_for_update()
+    )
     if report is None or report.status != "OPEN":
-        raise HTTPException(404, detail={"code": "report_unavailable", "message": "Open report unavailable."})
+        raise HTTPException(
+            404, detail={"code": "report_unavailable", "message": "Open report unavailable."}
+        )
     if report.reporter_id == member.user.id or report.reported_id == member.user.id:
         raise HTTPException(403, detail={"code": "conflict", "message": "Review another report."})
     if body.outcome == "SUSPENDED":
@@ -55,7 +75,13 @@ async def decide(
         if user:
             user.account_status = "suspended"
     report.status = body.outcome
-    session.add(ModerationDecision(report_id=report.id, reviewer_id=member.user.id,
-        outcome=body.outcome, note=body.note.strip()))
+    session.add(
+        ModerationDecision(
+            report_id=report.id,
+            reviewer_id=member.user.id,
+            outcome=body.outcome,
+            note=body.note.strip(),
+        )
+    )
     await session.commit()
     return {"id": report.id, "status": report.status}

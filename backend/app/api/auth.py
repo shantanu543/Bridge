@@ -3,19 +3,19 @@ from __future__ import annotations
 import hmac
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
-from sqlalchemy import and_, case, delete, or_, select
+from pydantic import SecretStr
+from sqlalchemy import and_, case, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from pydantic import SecretStr
 from app.core.config import Settings, get_settings
 from app.core.email_delivery import send_security_code
 from app.core.google_identity import verify_google_id_token
@@ -23,21 +23,21 @@ from app.core.tokens import keyed_hash, new_opaque_token, new_verification_code,
 from app.db import get_session
 from app.models import (
     AuthChallenge,
+    BridgeUser,
     Cohort,
     CohortMembership,
     CohortPost,
-    BridgeUser,
-    ConsentRecord,
-    LinkedIdentity,
     ConnectionRequest,
+    ConsentRecord,
     DirectConversation,
     DirectMessage,
+    LinkedIdentity,
     MemberIntent,
+    PasswordCredential,
     Pod,
     PodMembership,
     PodMessage,
     ProfessionalIntent,
-    PasswordCredential,
     Profile,
     RateLimitBucket,
     RefreshTokenHistory,
@@ -46,8 +46,8 @@ from app.models import (
 from app.schemas import (
     AuthNotice,
     CurrentUserResponse,
-    EmailLoginRequest,
     EmailLinkRequest,
+    EmailLoginRequest,
     EmailRegistrationRequest,
     EmailVerificationRequest,
     GoogleChallengeResponse,
@@ -87,20 +87,22 @@ async def _local_demo_member(
         await session.flush()
     profile = await session.get(Profile, user.id)
     if profile is None:
-        session.add(Profile(
-            user_id=user.id,
-            full_name=name,
-            headline=headline,
-            current_role=role,
-            current_company=company,
-            summary="Synthetic local demo profile. This data is for exploring the Bridge interface only.",
-            years_experience=6,
-            location="Local demo",
-            skills=skills,
-            visibility="members",
-            confirmed_at=now,
-            published_at=now,
-        ))
+        session.add(
+            Profile(
+                user_id=user.id,
+                full_name=name,
+                headline=headline,
+                current_role=role,
+                current_company=company,
+                summary="Synthetic local demo profile. This data is for exploring the Bridge interface only.",
+                years_experience=6,
+                location="Local demo",
+                skills=skills,
+                visibility="members",
+                confirmed_at=now,
+                published_at=now,
+            )
+        )
     return user
 
 
@@ -140,81 +142,217 @@ async def create_local_demo_session(
 
     # Clearly synthetic local records make the dev screens usable without importing real people.
     aditi = await _local_demo_member(
-        session, "demo-aditi@bridge.invalid", "Demo Aditi S.", "Staff Software Engineer · System Design",
-        "Staff Software Engineer", "Demo Workspace", ["System Design", "Kotlin", "Mentorship"], now,
+        session,
+        "demo-aditi@bridge.invalid",
+        "Demo Aditi S.",
+        "Staff Software Engineer · System Design",
+        "Staff Software Engineer",
+        "Demo Workspace",
+        ["System Design", "Kotlin", "Mentorship"],
+        now,
     )
     rohan = await _local_demo_member(
-        session, "demo-rohan@bridge.invalid", "Demo Rohan K.", "Senior Software Engineer · Platform",
-        "Senior Software Engineer", "Demo Workspace", ["Platform", "Open Source", "Interview Prep"], now,
+        session,
+        "demo-rohan@bridge.invalid",
+        "Demo Rohan K.",
+        "Senior Software Engineer · Platform",
+        "Senior Software Engineer",
+        "Demo Workspace",
+        ["Platform", "Open Source", "Interview Prep"],
+        now,
     )
-    intent_rows = {row.slug: row.id for row in await session.scalars(select(ProfessionalIntent).where(ProfessionalIntent.active.is_(True)))}
+    intent_rows = {
+        row.slug: row.id
+        for row in await session.scalars(
+            select(ProfessionalIntent).where(ProfessionalIntent.active.is_(True))
+        )
+    }
     # Give the clearly synthetic local profile a useful starting discovery context.
     for slug in ("job-switch", "system-design"):
         intent_id = intent_rows.get(slug)
-        if intent_id and await session.scalar(select(MemberIntent.id).where(
-            MemberIntent.user_id == user.id, MemberIntent.intent_id == intent_id
-        )) is None:
+        if (
+            intent_id
+            and await session.scalar(
+                select(MemberIntent.id).where(
+                    MemberIntent.user_id == user.id, MemberIntent.intent_id == intent_id
+                )
+            )
+            is None
+        ):
             session.add(MemberIntent(id=uuid4(), user_id=user.id, intent_id=intent_id))
-    for demo_user, slugs in ((aditi, ["system-design", "mentorship"]), (rohan, ["interview-prep", "open-source"])):
+    for demo_user, slugs in (
+        (aditi, ["system-design", "mentorship"]),
+        (rohan, ["interview-prep", "open-source"]),
+    ):
         for slug in slugs:
             intent_id = intent_rows.get(slug)
-            if intent_id and await session.scalar(select(MemberIntent.id).where(MemberIntent.user_id == demo_user.id, MemberIntent.intent_id == intent_id)) is None:
+            if (
+                intent_id
+                and await session.scalar(
+                    select(MemberIntent.id).where(
+                        MemberIntent.user_id == demo_user.id, MemberIntent.intent_id == intent_id
+                    )
+                )
+                is None
+            ):
                 session.add(MemberIntent(id=uuid4(), user_id=demo_user.id, intent_id=intent_id))
 
-    relationship = await session.scalar(select(ConnectionRequest).where(
-        or_(
-            and_(ConnectionRequest.requester_id == user.id, ConnectionRequest.recipient_id == aditi.id),
-            and_(ConnectionRequest.requester_id == aditi.id, ConnectionRequest.recipient_id == user.id),
+    relationship = await session.scalar(
+        select(ConnectionRequest).where(
+            or_(
+                and_(
+                    ConnectionRequest.requester_id == user.id,
+                    ConnectionRequest.recipient_id == aditi.id,
+                ),
+                and_(
+                    ConnectionRequest.requester_id == aditi.id,
+                    ConnectionRequest.recipient_id == user.id,
+                ),
+            )
         )
-    ))
+    )
     if relationship is None:
-        session.add(ConnectionRequest(id=uuid4(), requester_id=user.id, recipient_id=aditi.id, status="ACCEPTED", note="Synthetic local demo connection"))
+        session.add(
+            ConnectionRequest(
+                id=uuid4(),
+                requester_id=user.id,
+                recipient_id=aditi.id,
+                status="ACCEPTED",
+                note="Synthetic local demo connection",
+            )
+        )
     low, high = sorted((user.id, aditi.id))
-    conversation = await session.scalar(select(DirectConversation).where(DirectConversation.member_low_id == low, DirectConversation.member_high_id == high))
+    conversation = await session.scalar(
+        select(DirectConversation).where(
+            DirectConversation.member_low_id == low, DirectConversation.member_high_id == high
+        )
+    )
     if conversation is None:
         conversation = DirectConversation(id=uuid4(), member_low_id=low, member_high_id=high)
         session.add(conversation)
         await session.flush()
-    if await session.scalar(select(DirectMessage.id).where(DirectMessage.conversation_id == conversation.id)) is None:
-        session.add_all([
-            DirectMessage(id=uuid4(), conversation_id=conversation.id, sender_id=aditi.id, body="Hi! I saw your System Design intent. What are you working on?"),
-            DirectMessage(id=uuid4(), conversation_id=conversation.id, sender_id=user.id, body="I’m exploring platform design patterns and learning from the community."),
-        ])
-    incoming = await session.scalar(select(ConnectionRequest.id).where(
-        ConnectionRequest.requester_id == rohan.id, ConnectionRequest.recipient_id == user.id,
-        ConnectionRequest.status == "PENDING",
-    ))
+    if (
+        await session.scalar(
+            select(DirectMessage.id).where(DirectMessage.conversation_id == conversation.id)
+        )
+        is None
+    ):
+        session.add_all(
+            [
+                DirectMessage(
+                    id=uuid4(),
+                    conversation_id=conversation.id,
+                    sender_id=aditi.id,
+                    body="Hi! I saw your System Design intent. What are you working on?",
+                ),
+                DirectMessage(
+                    id=uuid4(),
+                    conversation_id=conversation.id,
+                    sender_id=user.id,
+                    body="I’m exploring platform design patterns and learning from the community.",
+                ),
+            ]
+        )
+    incoming = await session.scalar(
+        select(ConnectionRequest.id).where(
+            ConnectionRequest.requester_id == rohan.id,
+            ConnectionRequest.recipient_id == user.id,
+        )
+    )
     if incoming is None:
-        session.add(ConnectionRequest(id=uuid4(), requester_id=rohan.id, recipient_id=user.id, status="PENDING", note="Synthetic local demo request"))
+        session.add(
+            ConnectionRequest(
+                id=uuid4(),
+                requester_id=rohan.id,
+                recipient_id=user.id,
+                status="PENDING",
+                note="Synthetic local demo request",
+            )
+        )
 
     cohort_specs = [
-        ("Demo · System Design Prep", "System Design", "Practice architecture, trade-offs, and interview scenarios."),
-        ("Demo · Product Builders", "Product Engineering", "Share ideas and learn with people building useful products."),
-        ("Demo · Open Source Circle", "Open Source", "Find collaborators and contribute to community projects."),
+        (
+            "Demo · System Design Prep",
+            "System Design",
+            "Practice architecture, trade-offs, and interview scenarios.",
+        ),
+        (
+            "Demo · Product Builders",
+            "Product Engineering",
+            "Share ideas and learn with people building useful products.",
+        ),
+        (
+            "Demo · Open Source Circle",
+            "Open Source",
+            "Find collaborators and contribute to community projects.",
+        ),
     ]
     for cohort_name, topic, description in cohort_specs:
-        cohort = await session.scalar(select(Cohort).where(Cohort.name == cohort_name, Cohort.created_by == aditi.id))
+        cohort = await session.scalar(
+            select(Cohort).where(Cohort.name == cohort_name, Cohort.created_by == aditi.id)
+        )
         if cohort is None:
-            cohort = Cohort(id=uuid4(), name=cohort_name, topic=topic, description=description, visibility="PUBLIC", created_by=aditi.id)
+            cohort = Cohort(
+                id=uuid4(),
+                name=cohort_name,
+                topic=topic,
+                description=description,
+                visibility="PUBLIC",
+                created_by=aditi.id,
+            )
             session.add(cohort)
             await session.flush()
-            session.add_all([
-                CohortMembership(id=uuid4(), cohort_id=cohort.id, user_id=aditi.id, role="MODERATOR", status="ACTIVE"),
-                CohortMembership(id=uuid4(), cohort_id=cohort.id, user_id=user.id, status="ACTIVE"),
-            ])
-            session.add(CohortPost(id=uuid4(), cohort_id=cohort.id, author_id=aditi.id, body="Welcome to this local demo discussion. What would you like to learn this week?"))
+            session.add_all(
+                [
+                    CohortMembership(
+                        id=uuid4(),
+                        cohort_id=cohort.id,
+                        user_id=aditi.id,
+                        role="MODERATOR",
+                        status="ACTIVE",
+                    ),
+                    CohortMembership(
+                        id=uuid4(), cohort_id=cohort.id, user_id=user.id, status="ACTIVE"
+                    ),
+                ]
+            )
+            session.add(
+                CohortPost(
+                    id=uuid4(),
+                    cohort_id=cohort.id,
+                    author_id=aditi.id,
+                    body="Welcome to this local demo discussion. What would you like to learn this week?",
+                )
+            )
 
     pod_name = "Demo · Job Switch Circle"
     pod = await session.scalar(select(Pod).where(Pod.created_by == user.id, Pod.name == pod_name))
     if pod is None:
-        pod = Pod(id=uuid4(), name=pod_name, goal="Share weekly progress and prepare for engineering interviews.", guidelines="Be kind, specific, and constructive.", discoverable=False, created_by=user.id, expires_at=now + timedelta(weeks=4))
+        pod = Pod(
+            id=uuid4(),
+            name=pod_name,
+            goal="Share weekly progress and prepare for engineering interviews.",
+            guidelines="Be kind, specific, and constructive.",
+            discoverable=False,
+            created_by=user.id,
+            expires_at=now + timedelta(weeks=4),
+        )
         session.add(pod)
         await session.flush()
-        session.add_all([
-            PodMembership(id=uuid4(), pod_id=pod.id, user_id=user.id, role="ADMIN"),
-            PodMembership(id=uuid4(), pod_id=pod.id, user_id=aditi.id),
-        ])
-        session.add(PodMessage(id=uuid4(), pod_id=pod.id, sender_id=aditi.id, body="Welcome to the demo Pod. Share a goal for this week."))
+        session.add_all(
+            [
+                PodMembership(id=uuid4(), pod_id=pod.id, user_id=user.id, role="ADMIN"),
+                PodMembership(id=uuid4(), pod_id=pod.id, user_id=aditi.id),
+            ]
+        )
+        session.add(
+            PodMessage(
+                id=uuid4(),
+                pod_id=pod.id,
+                sender_id=aditi.id,
+                body="Welcome to the demo Pod. Share a goal for this week.",
+            )
+        )
 
     response, _ = await _issue_session(session, user, settings, "Bridge local demo")
     await session.commit()
@@ -228,9 +366,10 @@ class AuthenticatedMember:
 
 
 def _pepper(settings: Settings) -> SecretStr:
-    if settings.email_token_pepper is None or len(
-        settings.email_token_pepper.get_secret_value().encode("utf-8")
-    ) < 32:
+    if (
+        settings.email_token_pepper is None
+        or len(settings.email_token_pepper.get_secret_value().encode("utf-8")) < 32
+    ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "auth_not_configured", "message": "Authentication is not configured."},
@@ -239,12 +378,12 @@ def _pepper(settings: Settings) -> SecretStr:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _challenge_window(now: datetime) -> datetime:
     start = int(now.timestamp() // RATE_WINDOW_SECONDS) * RATE_WINDOW_SECONDS
-    return datetime.fromtimestamp(start, tz=timezone.utc)
+    return datetime.fromtimestamp(start, tz=UTC)
 
 
 async def _enforce_rate_limit(
@@ -260,9 +399,7 @@ async def _enforce_rate_limit(
     now = _now()
     window_start = _challenge_window(now)
     await session.execute(
-        delete(RateLimitBucket).where(
-            RateLimitBucket.window_started_at < now - timedelta(days=1)
-        )
+        delete(RateLimitBucket).where(RateLimitBucket.window_started_at < now - timedelta(days=1))
     )
     for identifier in identifiers:
         key_inputs = [
@@ -299,7 +436,10 @@ async def _enforce_rate_limit(
             if count is not None and count > maximum:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail={"code": "rate_limited", "message": "Too many attempts. Try again later."},
+                    detail={
+                        "code": "rate_limited",
+                        "message": "Too many attempts. Try again later.",
+                    },
                     headers={"Retry-After": str(RATE_WINDOW_SECONDS)},
                 )
 
@@ -366,7 +506,9 @@ async def get_authenticated_member(
     session: AsyncSession = Depends(get_session),
 ) -> AuthenticatedMember:
     if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(status_code=401, detail={"code": "unauthorized", "message": "Sign in required."})
+        raise HTTPException(
+            status_code=401, detail={"code": "unauthorized", "message": "Sign in required."}
+        )
     now = _now()
     db_session = await session.scalar(
         select(UserSession).where(
@@ -376,10 +518,15 @@ async def get_authenticated_member(
         )
     )
     if db_session is None:
-        raise HTTPException(status_code=401, detail={"code": "session_expired", "message": "Sign in again."})
+        raise HTTPException(
+            status_code=401, detail={"code": "session_expired", "message": "Sign in again."}
+        )
     user = await session.get(BridgeUser, db_session.user_id)
     if user is None or user.account_status != "active" or user.deleted_at is not None:
-        raise HTTPException(status_code=401, detail={"code": "account_unavailable", "message": "Account unavailable."})
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "account_unavailable", "message": "Account unavailable."},
+        )
     return AuthenticatedMember(user=user, session=db_session)
 
 
@@ -427,7 +574,13 @@ async def _verify_challenge(
         or not hmac.compare_digest(challenge.nonce_hash, sha256_hex(nonce))
         or (user_id is not None and challenge.user_id != user_id)
     ):
-        raise HTTPException(status_code=401, detail={"code": "invalid_challenge", "message": "Sign-in challenge expired. Try again."})
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "invalid_challenge",
+                "message": "Sign-in challenge expired. Try again.",
+            },
+        )
     challenge.consumed_at = _now()
     return challenge
 
@@ -436,7 +589,10 @@ async def _google_claims(token: str, settings: Settings) -> dict[str, Any]:
     if not settings.google_server_client_id:
         raise HTTPException(
             status_code=503,
-            detail={"code": "google_sign_in_unavailable", "message": "Google sign-in is not configured."},
+            detail={
+                "code": "google_sign_in_unavailable",
+                "message": "Google sign-in is not configured.",
+            },
         )
     try:
         claims = await verify_google_id_token(token, settings.google_server_client_id)
@@ -444,7 +600,10 @@ async def _google_claims(token: str, settings: Settings) -> dict[str, Any]:
     except Exception as error:
         raise HTTPException(
             status_code=401,
-            detail={"code": "invalid_google_token", "message": "Google sign-in could not be verified."},
+            detail={
+                "code": "invalid_google_token",
+                "message": "Google sign-in could not be verified.",
+            },
         ) from error
 
 
@@ -465,15 +624,26 @@ async def google_exchange(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> SessionResponse:
-    await _enforce_rate_limit(session, request, "google_exchange", [body.challenge_id.hex], 8, settings)
+    await _enforce_rate_limit(
+        session, request, "google_exchange", [body.challenge_id.hex], 8, settings
+    )
     claims = await _google_claims(body.id_token, settings)
     subject = str(claims["sub"])
     email = str(claims.get("email", "")).strip().lower()
     if not email:
-        raise HTTPException(status_code=401, detail={"code": "google_email_missing", "message": "A verified Google email is required."})
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "google_email_missing",
+                "message": "A verified Google email is required.",
+            },
+        )
     nonce = claims.get("nonce")
     if not isinstance(nonce, str):
-        raise HTTPException(status_code=401, detail={"code": "google_nonce_missing", "message": "Restart Google sign-in."})
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "google_nonce_missing", "message": "Restart Google sign-in."},
+        )
     await _verify_challenge(session, body.challenge_id, "google_sign_in", nonce)
 
     identity = await session.scalar(
@@ -486,7 +656,13 @@ async def google_exchange(
         user = await session.get(BridgeUser, identity.user_id)
         if user is None or user.account_status != "active":
             await session.commit()
-            raise HTTPException(status_code=403, detail={"code": "account_unavailable", "message": "This Bridge account is unavailable."})
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "account_unavailable",
+                    "message": "This Bridge account is unavailable.",
+                },
+            )
         identity.provider_email = email
         identity.provider_email_verified = True
     else:
@@ -495,7 +671,10 @@ async def google_exchange(
             await session.commit()
             raise HTTPException(
                 status_code=409,
-                detail={"code": "account_link_required", "message": "Sign in with your existing method, then link Google from account settings."},
+                detail={
+                    "code": "account_link_required",
+                    "message": "Sign in with your existing method, then link Google from account settings.",
+                },
             )
         user = BridgeUser(email=email, email_verified_at=_now(), account_status="active")
         session.add(user)
@@ -523,7 +702,9 @@ async def google_link_challenge(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> GoogleChallengeResponse:
-    await _enforce_rate_limit(session, request, "google_link_challenge", [member.user.id.hex], 8, settings)
+    await _enforce_rate_limit(
+        session, request, "google_link_challenge", [member.user.id.hex], 8, settings
+    )
     return await _issue_google_challenge(session, "google_link", member.user.id)
 
 
@@ -539,7 +720,10 @@ async def link_google_identity(
     claims = await _google_claims(body.id_token, settings)
     nonce = claims.get("nonce")
     if not isinstance(nonce, str):
-        raise HTTPException(status_code=401, detail={"code": "google_nonce_missing", "message": "Restart Google linking."})
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "google_nonce_missing", "message": "Restart Google linking."},
+        )
     await _verify_challenge(session, body.challenge_id, "google_link", nonce, member.user.id)
     subject = str(claims["sub"])
     existing_identity = await session.scalar(
@@ -550,12 +734,26 @@ async def link_google_identity(
     )
     if existing_identity is not None and existing_identity.user_id != member.user.id:
         await session.commit()
-        raise HTTPException(status_code=409, detail={"code": "identity_already_linked", "message": "This Google account is linked to another Bridge account."})
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "identity_already_linked",
+                "message": "This Google account is linked to another Bridge account.",
+            },
+        )
     email = str(claims.get("email", "")).strip().lower()
-    email_owner = await session.scalar(select(BridgeUser).where(BridgeUser.email == email)) if email else None
+    email_owner = (
+        await session.scalar(select(BridgeUser).where(BridgeUser.email == email)) if email else None
+    )
     if email_owner is not None and email_owner.id != member.user.id:
         await session.commit()
-        raise HTTPException(status_code=409, detail={"code": "email_already_linked", "message": "Sign in with the Bridge account that uses this verified email."})
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "email_already_linked",
+                "message": "Sign in with the Bridge account that uses this verified email.",
+            },
+        )
     if existing_identity is None:
         session.add(
             LinkedIdentity(
@@ -581,11 +779,29 @@ async def link_email_password(
     session: AsyncSession = Depends(get_session),
 ) -> AuthNotice:
     if member.user.email is None or member.user.email_verified_at is None:
-        raise HTTPException(status_code=409, detail={"code": "verified_email_required", "message": "Verify an email on your Bridge account before adding a password."})
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "verified_email_required",
+                "message": "Verify an email on your Bridge account before adding a password.",
+            },
+        )
     if member.session.created_at < _now() - timedelta(minutes=10):
-        raise HTTPException(status_code=401, detail={"code": "reauthentication_required", "message": "Sign in again before adding a password."})
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "reauthentication_required",
+                "message": "Sign in again before adding a password.",
+            },
+        )
     if await session.get(PasswordCredential, member.user.id) is not None:
-        raise HTTPException(status_code=409, detail={"code": "password_already_linked", "message": "This account already has a password."})
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "password_already_linked",
+                "message": "This account already has a password.",
+            },
+        )
     password_hash = await run_in_threadpool(password_hasher.hash, body.password.get_secret_value())
     session.add(PasswordCredential(user_id=member.user.id, password_hash=password_hash))
     await session.commit()
@@ -602,10 +818,14 @@ async def register_email(
     email = str(body.email).strip().lower()
     await _enforce_rate_limit(session, request, "email_register", [email], 5, settings)
     pepper = _pepper(settings)
-    user = await session.scalar(select(BridgeUser).where(BridgeUser.email == email).with_for_update())
+    user = await session.scalar(
+        select(BridgeUser).where(BridgeUser.email == email).with_for_update()
+    )
     can_send = False
     if user is None:
-        password_hash = await run_in_threadpool(password_hasher.hash, body.password.get_secret_value())
+        password_hash = await run_in_threadpool(
+            password_hasher.hash, body.password.get_secret_value()
+        )
         user = BridgeUser(email=email, account_status="pending_verification")
         session.add(user)
         await session.flush()
@@ -614,7 +834,9 @@ async def register_email(
     elif user.email_verified_at is None and user.account_status == "pending_verification":
         credential = await session.get(PasswordCredential, user.id)
         if credential is None:
-            password_hash = await run_in_threadpool(password_hasher.hash, body.password.get_secret_value())
+            password_hash = await run_in_threadpool(
+                password_hasher.hash, body.password.get_secret_value()
+            )
             session.add(PasswordCredential(user_id=user.id, password_hash=password_hash))
             can_send = True
         else:
@@ -638,9 +860,15 @@ async def register_email(
         except Exception as error:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "email_delivery_unavailable", "message": "Email verification could not be sent. Try again shortly."},
+                detail={
+                    "code": "email_delivery_unavailable",
+                    "message": "Email verification could not be sent. Try again shortly.",
+                },
             ) from error
-    return AuthNotice(message="If this address can be registered, a verification code has been sent.", verification_required=True)
+    return AuthNotice(
+        message="If this address can be registered, a verification code has been sent.",
+        verification_required=True,
+    )
 
 
 async def _latest_code_challenge(
@@ -689,12 +917,24 @@ async def verify_email(
     challenge = await _latest_code_challenge(session, "email_verify", email)
     if not await _validate_code(challenge, body.code, settings):
         await session.commit()
-        raise HTTPException(status_code=400, detail={"code": "invalid_verification_code", "message": "The code is invalid or expired."})
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_verification_code",
+                "message": "The code is invalid or expired.",
+            },
+        )
     assert challenge is not None and challenge.user_id is not None
     user = await session.get(BridgeUser, challenge.user_id)
     if user is None:
         await session.commit()
-        raise HTTPException(status_code=400, detail={"code": "invalid_verification_code", "message": "The code is invalid or expired."})
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_verification_code",
+                "message": "The code is invalid or expired.",
+            },
+        )
     user.email_verified_at = _now()
     user.account_status = "active"
     if await session.get(Profile, user.id) is None:
@@ -721,8 +961,16 @@ async def login_email(
         body.password.get_secret_value(),
         password_hash,
     )
-    if not valid or user is None or user.email_verified_at is None or user.account_status != "active":
-        raise HTTPException(status_code=401, detail={"code": "invalid_credentials", "message": "Email or password is incorrect."})
+    if (
+        not valid
+        or user is None
+        or user.email_verified_at is None
+        or user.account_status != "active"
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "invalid_credentials", "message": "Email or password is incorrect."},
+        )
     response, _ = await _issue_session(session, user, settings, body.device_label)
     await session.commit()
     return response
@@ -763,7 +1011,10 @@ async def request_password_reset(
         except Exception as error:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "email_delivery_unavailable", "message": "Password reset could not be sent. Try again shortly."},
+                detail={
+                    "code": "email_delivery_unavailable",
+                    "message": "Password reset could not be sent. Try again shortly.",
+                },
             ) from error
     return AuthNotice(message="If an account matches this address, a reset code has been sent.")
 
@@ -780,18 +1031,24 @@ async def confirm_password_reset(
     challenge = await _latest_code_challenge(session, "password_reset", email)
     if not await _validate_code(challenge, body.code, settings):
         await session.commit()
-        raise HTTPException(status_code=400, detail={"code": "invalid_reset_code", "message": "The code is invalid or expired."})
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_reset_code", "message": "The code is invalid or expired."},
+        )
     assert challenge is not None and challenge.user_id is not None
     credential = await session.get(PasswordCredential, challenge.user_id)
     if credential is None:
         await session.commit()
-        raise HTTPException(status_code=400, detail={"code": "invalid_reset_code", "message": "The code is invalid or expired."})
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_reset_code", "message": "The code is invalid or expired."},
+        )
     credential.password_hash = await run_in_threadpool(
         password_hasher.hash,
         body.new_password.get_secret_value(),
     )
     await session.execute(
-        UserSession.__table__.update()
+        update(UserSession)
         .where(UserSession.user_id == challenge.user_id, UserSession.revoked_at.is_(None))
         .values(revoked_at=_now())
     )
@@ -807,12 +1064,12 @@ async def refresh_session(
     settings: Settings = Depends(get_settings),
 ) -> SessionResponse:
     raw_token = body.refresh_token.get_secret_value()
-    await _enforce_rate_limit(session, request, "session_refresh", [sha256_hex(raw_token)], 60, settings)
+    await _enforce_rate_limit(
+        session, request, "session_refresh", [sha256_hex(raw_token)], 60, settings
+    )
     token_hash = sha256_hex(raw_token)
     db_session = await session.scalar(
-        select(UserSession)
-        .where(UserSession.refresh_token_hash == token_hash)
-        .with_for_update()
+        select(UserSession).where(UserSession.refresh_token_hash == token_hash).with_for_update()
     )
     now = _now()
     if db_session is None:
@@ -823,21 +1080,27 @@ async def refresh_session(
             used_session = await session.get(UserSession, used.session_id)
             if used_session is not None:
                 await session.execute(
-                    UserSession.__table__.update()
+                    update(UserSession)
                     .where(UserSession.family_id == used_session.family_id)
                     .values(revoked_at=now)
                 )
                 await session.commit()
-        raise HTTPException(status_code=401, detail={"code": "invalid_refresh_token", "message": "Sign in again."})
+        raise HTTPException(
+            status_code=401, detail={"code": "invalid_refresh_token", "message": "Sign in again."}
+        )
     if db_session.revoked_at is not None or db_session.refresh_expires_at <= now:
         db_session.revoked_at = now
         await session.commit()
-        raise HTTPException(status_code=401, detail={"code": "invalid_refresh_token", "message": "Sign in again."})
+        raise HTTPException(
+            status_code=401, detail={"code": "invalid_refresh_token", "message": "Sign in again."}
+        )
     user = await session.get(BridgeUser, db_session.user_id)
     if user is None or user.account_status != "active":
         db_session.revoked_at = now
         await session.commit()
-        raise HTTPException(status_code=401, detail={"code": "account_unavailable", "message": "Sign in again."})
+        raise HTTPException(
+            status_code=401, detail={"code": "account_unavailable", "message": "Sign in again."}
+        )
 
     new_access = new_opaque_token()
     new_refresh = new_opaque_token()
@@ -867,9 +1130,7 @@ async def logout(
     token_hash = sha256_hex(body.refresh_token.get_secret_value())
     await _enforce_rate_limit(session, request, "logout", [token_hash], 30, settings)
     db_session = await session.scalar(
-        select(UserSession)
-        .where(UserSession.refresh_token_hash == token_hash)
-        .with_for_update()
+        select(UserSession).where(UserSession.refresh_token_hash == token_hash).with_for_update()
     )
     if db_session is not None and db_session.revoked_at is None:
         db_session.revoked_at = _now()
@@ -883,7 +1144,7 @@ async def logout_all(
     session: AsyncSession = Depends(get_session),
 ) -> AuthNotice:
     await session.execute(
-        UserSession.__table__.update()
+        update(UserSession)
         .where(UserSession.user_id == member.user.id, UserSession.revoked_at.is_(None))
         .values(revoked_at=_now())
     )
@@ -927,7 +1188,9 @@ async def revoke_session(
         )
     )
     if target is None:
-        raise HTTPException(status_code=404, detail={"code": "session_not_found", "message": "Session not found."})
+        raise HTTPException(
+            status_code=404, detail={"code": "session_not_found", "message": "Session not found."}
+        )
     target.revoked_at = _now()
     await session.commit()
     return AuthNotice(message="Session revoked.")
