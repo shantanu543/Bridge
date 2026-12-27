@@ -532,3 +532,31 @@ class CohortReaction(Base):
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     post_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("cohort_posts.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+
+
+class ModerationReviewer(Base):
+    __tablename__ = "moderation_reviewers"
+
+    user_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), primary_key=True)
+
+
+class ModerationDecision(Base):
+    __tablename__ = "moderation_decisions"
+
+    id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
+    report_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("member_reports.id", ondelete="CASCADE"), nullable=False)
+    reviewer_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PodResource(Base):
+    __tablename__ = "pod_resources"
+
+    id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
+    pod_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("pods.id", ondelete="CASCADE"), nullable=False)
+    author_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), ForeignKey("bridge_users.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

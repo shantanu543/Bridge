@@ -336,6 +336,21 @@ data class ReferralDto(
 )
 
 @Serializable
+data class PodMemberDto(@SerialName("user_id") val userId: String, val name: String, val role: String)
+
+@Serializable
+data class MemberActionDto(val status: String)
+
+@Serializable
+data class PodResourceDto(val id: String, val title: String, val url: String)
+
+@Serializable
+data class PodResourceCreateDto(val title: String, val url: String)
+
+@Serializable
+data class PodStatusDto(val status: String)
+
+@Serializable
 data class PodInvitationDto(@SerialName("id") val id: String, @SerialName("pod_id") val podId: String, val name: String, val goal: String)
 
 @Serializable
@@ -483,6 +498,21 @@ interface BridgeAuthApi {
 
     @PUT("api/v1/cohort-posts/{id}/reaction")
     suspend fun reactToCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: ReactionDto): ReactionDto
+
+    @GET("api/v1/pods/{id}/members")
+    suspend fun podMembers(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): List<PodMemberDto>
+
+    @POST("api/v1/pods/{id}/members/{user}/{action}")
+    suspend fun managePodMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("user") user: String, @retrofit2.http.Path("action") action: String): MemberActionDto
+
+    @GET("api/v1/pods/{id}/resources")
+    suspend fun podResources(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): List<PodResourceDto>
+
+    @POST("api/v1/pods/{id}/resources")
+    suspend fun addPodResource(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: PodResourceCreateDto): PodResourceDto
+
+    @POST("api/v1/pods/{id}/archive")
+    suspend fun archivePod(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): PodStatusDto
 
     @GET("api/v1/pod-invitations")
     suspend fun podInvitations(@Header("Authorization") authorization: String): List<PodInvitationDto>

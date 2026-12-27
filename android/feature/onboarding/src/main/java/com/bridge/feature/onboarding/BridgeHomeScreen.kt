@@ -463,7 +463,63 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
                 Text("${openPod.members}/10 members", style = MaterialTheme.typography.labelSmall, color = BridgePalette.muted)
             }
         }
+        var membersOpen by rememberSaveable(openPod.id) { mutableStateOf(false) }
+        TextButton(onClick = {
+            membersOpen = !membersOpen
+            if (membersOpen) viewModel.loadPodMembers(openPod.id)
+        }) { Text("Pod members") }
+        if (membersOpen) {
+            state.podMembers.forEach { member ->
+                Text("${member.name} · ${member.role}")
+                if (openPod.role == "ADMIN" && member.role != "ADMIN") {
+                    var action by rememberSaveable(member.userId) { mutableStateOf<String?>(null) }
+                    Row {
+                        TextButton(onClick = { action = "remove" }) { Text("Remove") }
+                        TextButton(onClick = { action = "transfer" }) { Text("Transfer admin") }
+                    }
+                    action?.let { selected ->
+                        AlertDialog(onDismissRequest = { action = null },
+                            title = { Text("Confirm $selected?") },
+                            text = { Text("Update ${member.name}'s Pod membership?") },
+                            confirmButton = { TextButton(onClick = {
+                                viewModel.managePodMember(openPod.id, member.userId, selected); action = null
+                            }) { Text("Confirm") } },
+                            dismissButton = { TextButton(onClick = { action = null }) { Text("Cancel") } })
+                    }
+                }
+            }
+        }
+        var resourcesOpen by rememberSaveable(openPod.id) { mutableStateOf(false) }
+        var resourceTitle by rememberSaveable(openPod.id) { mutableStateOf("") }
+        var resourceUrl by rememberSaveable(openPod.id) { mutableStateOf("") }
+        TextButton(onClick = {
+            resourcesOpen = !resourcesOpen
+            if (resourcesOpen) viewModel.loadPodResources(openPod.id)
+        }) { Text("Pod resources") }
+        if (resourcesOpen) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            state.podResources.forEach { resource ->
+                TextButton(onClick = {
+                    runCatching { context.startActivity(android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, android.net.Uri.parse(resource.url))) }
+                }) { Text(resource.title) }
+            }
+            OutlinedTextField(resourceTitle, { resourceTitle = it }, label = { Text("Resource title") })
+            OutlinedTextField(resourceUrl, { resourceUrl = it }, label = { Text("HTTPS link") })
+            Button(enabled = !state.saving && resourceTitle.length >= 2 && resourceUrl.startsWith("https://"),
+                onClick = { viewModel.addPodResource(openPod.id, resourceTitle, resourceUrl)
+                    resourceTitle = ""; resourceUrl = "" }) { Text("Add resource") }
+        }
         if (openPod.role == "ADMIN") {
+            var archiveConfirm by rememberSaveable(openPod.id) { mutableStateOf(false) }
+            TextButton(onClick = { archiveConfirm = true }) { Text("Archive Pod") }
+            if (archiveConfirm) AlertDialog(
+                onDismissRequest = { archiveConfirm = false },
+                title = { Text("Archive this Pod?") },
+                text = { Text("Members can read existing messages and resources. New posts will be disabled.") },
+                confirmButton = { TextButton(onClick = { archiveConfirm = false; viewModel.archivePod(openPod.id) }) { Text("Archive") } },
+                dismissButton = { TextButton(onClick = { archiveConfirm = false }) { Text("Cancel") } },
+            )
             TextButton(onClick = { inviteOpen = !inviteOpen }) { Text("Invite a connection") }
             if (inviteOpen) {
                 val accepted = state.connections.filter { it.status == "ACCEPTED" }

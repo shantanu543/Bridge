@@ -10,6 +10,8 @@ import com.bridge.core.network.CohortPostDto
 import com.bridge.core.network.PodDto
 import com.bridge.core.network.ConversationDto
 import com.bridge.core.network.MessageItemDto
+import com.bridge.core.network.PodMemberDto
+import com.bridge.core.network.PodResourceDto
 import com.bridge.core.network.CohortDiscussionDto
 import com.bridge.core.network.PodInvitationDto
 import com.bridge.core.network.ExportJobDto
@@ -34,6 +36,8 @@ data class CommunityState(
     val selectedCohort: CohortDto? = null,
     val discussions: Map<String, CohortDiscussionDto> = emptyMap(),
     val cohortPosts: List<CohortPostDto> = emptyList(),
+    val podMembers: List<PodMemberDto> = emptyList(),
+    val podResources: List<PodResourceDto> = emptyList(),
     val podInvitations: List<PodInvitationDto> = emptyList(),
     val pods: List<PodDto> = emptyList(),
     val conversations: List<ConversationDto> = emptyList(),
@@ -187,6 +191,36 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         repository.reactToCohort(id, reacted)
         val discussion = repository.cohortDiscussion(id)
         discussion to { s, v -> s.copy(discussions = s.discussions + (id to v)) }
+    }
+    fun loadPodMembers(id: String) {
+        viewModelScope.launch {
+            runCatching { repository.podMembers(id) }
+                .onSuccess { mutableState.value = mutableState.value.copy(podMembers = it) }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun managePodMember(id: String, user: String, action: String) = mutate("Pod membership updated.") {
+        repository.managePodMember(id, user, action)
+        val members = repository.podMembers(id)
+        val pods = repository.loadPods()
+        (members to pods) to { s, v ->
+            s.copy(podMembers = v.first, pods = v.second, selectedPod = v.second.find { it.id == id })
+        }
+    }
+    fun loadPodResources(id: String) {
+        viewModelScope.launch {
+            runCatching { repository.podResources(id) }
+                .onSuccess { mutableState.value = mutableState.value.copy(podResources = it) }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun addPodResource(id: String, title: String, url: String) = mutate("Resource added.") {
+        repository.addPodResource(id, title, url)
+        repository.podResources(id) to { s, v -> s.copy(podResources = v) }
+    }
+    fun archivePod(id: String) = mutate("Pod archived.") {
+        repository.archivePod(id)
+        repository.loadPods() to { s, v -> s.copy(pods = v, selectedPod = null, podResources = emptyList()) }
     }
     fun loadPodInvitations() {
         viewModelScope.launch {

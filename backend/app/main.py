@@ -14,6 +14,7 @@ from app.api.community import router as community_router
 from app.api.onboarding import router as onboarding_router
 from app.api.passport import router as passport_router
 from app.api.privacy import router as privacy_router
+from app.api.moderation import router as moderation_router
 from app.api.social_spaces import router as social_spaces_router
 from app.core.config import get_settings
 from app.db import create_engine, create_session_factory, database_is_ready
@@ -44,6 +45,7 @@ app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(onboarding_router, prefix=settings.api_prefix)
 app.include_router(passport_router, prefix=settings.api_prefix)
 app.include_router(privacy_router, prefix=settings.api_prefix)
+app.include_router(moderation_router, prefix=settings.api_prefix)
 app.include_router(community_router, prefix=settings.api_prefix)
 app.include_router(social_spaces_router, prefix=settings.api_prefix)
 

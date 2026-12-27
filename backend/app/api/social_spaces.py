@@ -12,7 +12,7 @@ from app.api.auth import AuthenticatedMember, get_authenticated_member
 from app.db import get_session
 from app.models import (
     BridgeNotification, BridgeUser, Cohort, CohortMembership, CohortPost, ConnectionRequest, DirectConversation,
-    DirectMessage, MemberBlock, MemberReport, Pod, PodMembership, PodMessage, Profile, ReferralRequest, ReferralPreference, PodInvitation, CohortComment, CohortReaction,
+    DirectMessage, MemberBlock, MemberReport, Pod, PodMembership, PodMessage, Profile, ReferralRequest, ReferralPreference, PodInvitation, CohortComment, CohortReaction, PodResource,
 )
 
 router = APIRouter(tags=["Community", "Chat", "Pods", "Referrals", "Safety"])
@@ -333,6 +333,82 @@ async def decide_pod_invitation(invitation_id: UUID, body: ReferralDecision,
     invitation.status = body.decision
     await session.commit()
     return {"id": invitation.id, "status": invitation.status}
+
+
+@router.get("/pods/{pod_id}/members")
+async def pod_members(pod_id: UUID, member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> list[dict]:
+    if not await session.scalar(_pod_member_query(pod_id, member.user.id)):
+        raise HTTPException(403, detail={"code": "membership_required", "message": "Pod membership required."})
+    rows = await session.execute(select(PodMembership, Profile.full_name)
+        .outerjoin(Profile, Profile.user_id == PodMembership.user_id).where(PodMembership.pod_id == pod_id))
+    return [{"user_id": m.user_id, "name": name or "Bridge member", "role": m.role} for m, name in rows]
+
+
+@router.post("/pods/{pod_id}/members/{user_id}/{action}")
+async def manage_pod_member(pod_id: UUID, user_id: UUID, action: str,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    if action not in {"remove", "transfer"} or user_id == member.user.id:
+        raise HTTPException(400, detail={"code": "invalid_action", "message": "Invalid member action."})
+    pod = await session.get(Pod, pod_id, with_for_update=True)
+    admin = await session.scalar(select(PodMembership).where(PodMembership.pod_id == pod_id,
+        PodMembership.user_id == member.user.id, PodMembership.role == "ADMIN"))
+    target = await session.scalar(select(PodMembership).where(PodMembership.pod_id == pod_id,
+        PodMembership.user_id == user_id))
+    if not pod or not admin or not target:
+        raise HTTPException(403, detail={"code": "admin_required", "message": "Pod admin required."})
+    if action == "remove":
+        await session.delete(target)
+    else:
+        admin.role = "MEMBER"
+        target.role = "ADMIN"
+    await session.commit()
+    return {"status": "updated"}
+
+
+class ResourceCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    url: str = Field(pattern=r"^https://[^\s]+$", max_length=2048)
+
+
+@router.get("/pods/{pod_id}/resources")
+async def pod_resources(pod_id: UUID, member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> list[dict]:
+    if not await session.scalar(_pod_member_query(pod_id, member.user.id)):
+        raise HTTPException(403, detail={"code": "membership_required", "message": "Pod membership required."})
+    rows = await session.scalars(select(PodResource).where(PodResource.pod_id == pod_id).order_by(PodResource.created_at.desc()))
+    return [{"id": r.id, "title": r.title, "url": r.url} for r in rows]
+
+
+@router.post("/pods/{pod_id}/resources", status_code=201)
+async def add_pod_resource(pod_id: UUID, body: ResourceCreate,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    if not await session.scalar(_pod_member_query(pod_id, member.user.id)):
+        raise HTTPException(403, detail={"code": "membership_required", "message": "Pod membership required."})
+    pod = await session.get(Pod, pod_id, with_for_update=True)
+    if not pod or pod.status != "ACTIVE" or pod.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, detail={"code": "pod_archived", "message": "This Pod is read only."})
+    row = PodResource(id=uuid4(), pod_id=pod_id, author_id=member.user.id, title=body.title.strip(), url=body.url)
+    session.add(row)
+    await session.commit()
+    return {"id": row.id, "title": row.title, "url": row.url}
+
+
+@router.post("/pods/{pod_id}/archive")
+async def archive_pod(pod_id: UUID, member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    admin = await session.scalar(select(PodMembership.id).where(PodMembership.pod_id == pod_id,
+        PodMembership.user_id == member.user.id, PodMembership.role == "ADMIN"))
+    if not admin:
+        raise HTTPException(403, detail={"code": "admin_required", "message": "Pod admin required."})
+    pod = await session.get(Pod, pod_id, with_for_update=True)
+    if not pod:
+        raise HTTPException(404)
+    pod.status = "ARCHIVED"
+    await session.commit()
+    return {"status": pod.status}
 
 
 @router.get("/pods/{pod_id}/messages")

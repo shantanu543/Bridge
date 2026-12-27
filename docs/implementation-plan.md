@@ -80,3 +80,12 @@ Terraform modules and environment-specific configuration go through reviewed pul
 ## Per-phase exit checklist
 
 For each phase, review scope and open dependencies; implement; run relevant build, lint, unit, integration, UI, security, migration, and accessibility checks; record pass/fail and limitations; update API/DB/docs. Production promotion and external provider use still require their own approvals. Never mark provider-dependent functionality complete without real approved credentials and a successful integration path.
+
+### Community administration and moderation
+
+Pod admins can manage membership, transfer admin access and archive Pods. Members can
+share HTTPS resources. The restricted moderation API provides a report queue and
+records reviewer decisions. An authorized database operator can grant or revoke
+reviewer access using `PYTHONPATH=backend python -m app.services.grant_reviewer USER_UUID`
+with the optional `--revoke` flag. Reviewer UI, escalation handling and moderation
+policy remain open.

@@ -88,6 +88,15 @@ class OnboardingRepository @Inject constructor(
     suspend fun reactToCohort(id: String, reacted: Boolean) = authorized {
         api.reactToCohort(it, id, com.bridge.core.network.ReactionDto(reacted))
     }
+    suspend fun podMembers(id: String) = authorized { api.podMembers(it, id) }
+    suspend fun managePodMember(id: String, user: String, action: String) = authorized {
+        api.managePodMember(it, id, user, action)
+    }
+    suspend fun podResources(id: String) = authorized { api.podResources(it, id) }
+    suspend fun addPodResource(id: String, title: String, url: String) = authorized {
+        api.addPodResource(it, id, com.bridge.core.network.PodResourceCreateDto(title, url))
+    }
+    suspend fun archivePod(id: String) = authorized { api.archivePod(it, id) }
     suspend fun loadPodInvitations(): List<PodInvitationDto> = authorized(api::podInvitations)
     suspend fun inviteToPod(podId: String, userId: String) = authorized { api.inviteToPod(it, podId, userId) }
     suspend fun decidePodInvitation(id: String, accept: Boolean) = authorized {
