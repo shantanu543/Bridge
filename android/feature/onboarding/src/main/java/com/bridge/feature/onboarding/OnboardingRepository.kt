@@ -26,6 +26,10 @@ import com.bridge.core.network.MessageItemDto
 import com.bridge.core.network.MessageCreateDto
 import com.bridge.core.network.ConversationDto
 import com.bridge.core.network.ReferralQuotaDto
+import com.bridge.core.network.DeletionCodeDto
+import com.bridge.core.network.PodInvitationDto
+import com.bridge.core.network.ExportJobDto
+import com.bridge.core.network.ReferralPreferencesDto
 import com.bridge.core.network.ReferralDto
 import com.bridge.core.network.ReferralCreateDto
 import com.bridge.core.network.ReferralDecisionDto
@@ -79,6 +83,16 @@ class OnboardingRepository @Inject constructor(
     suspend fun joinCohort(id: String) = authorized { api.joinCohort(it, id) }
     suspend fun loadCohortPosts(id: String): List<CohortPostDto> = authorized { api.cohortPosts(it, id) }
     suspend fun createCohortPost(id: String, body: String): CohortPostDto = authorized { api.createCohortPost(it, id, CohortPostCreateDto(body)) }
+    suspend fun cohortDiscussion(id: String) = authorized { api.cohortDiscussion(it, id) }
+    suspend fun commentOnCohort(id: String, body: String) = authorized { api.commentOnCohort(it, id, CohortPostCreateDto(body)) }
+    suspend fun reactToCohort(id: String, reacted: Boolean) = authorized {
+        api.reactToCohort(it, id, com.bridge.core.network.ReactionDto(reacted))
+    }
+    suspend fun loadPodInvitations(): List<PodInvitationDto> = authorized(api::podInvitations)
+    suspend fun inviteToPod(podId: String, userId: String) = authorized { api.inviteToPod(it, podId, userId) }
+    suspend fun decidePodInvitation(id: String, accept: Boolean) = authorized {
+        api.decidePodInvitation(it, id, com.bridge.core.network.ReferralDecisionDto(if (accept) "ACCEPTED" else "DECLINED"))
+    }
     suspend fun loadPods(): List<PodDto> = authorized(api::pods)
     suspend fun createPod(name: String, goal: String, discoverable: Boolean) = authorized {
         api.createPod(it, PodCreateDto(name = name, goal = goal, discoverable = discoverable))
@@ -89,6 +103,17 @@ class OnboardingRepository @Inject constructor(
     suspend fun loadConversations(): List<ConversationDto> = authorized(api::conversations)
     suspend fun loadConversationMessages(id: String): List<MessageItemDto> = authorized { api.conversationMessages(it, id) }
     suspend fun sendDirectMessage(memberId: String, body: String): MessageItemDto = authorized { api.sendDirectMessage(it, memberId, MessageCreateDto(body)) }
+    suspend fun deletionChallenge() = authorized(api::deletionChallenge)
+    suspend fun confirmDeletion(code: String) = authorized { api.confirmDeletion(it, DeletionCodeDto(code)) }
+    suspend fun requestExport(): ExportJobDto = authorized(api::requestExport)
+    suspend fun loadExports(): List<ExportJobDto> = authorized(api::exports)
+    suspend fun downloadExport(id: String): String = authorized { authorization ->
+        val token = api.exportToken(authorization, id)
+        api.downloadExport(authorization, id, token).toString()
+    }
+    suspend fun loadReferralPreferences(): ReferralPreferencesDto = authorized(api::referralPreferences)
+    suspend fun saveReferralPreferences(body: ReferralPreferencesDto): ReferralPreferencesDto =
+        authorized { api.saveReferralPreferences(it, body) }
     suspend fun loadReferralQuota(): ReferralQuotaDto = authorized(api::referralQuota)
     suspend fun loadReferrals(): List<ReferralDto> = authorized(api::referrals)
     suspend fun createReferral(recipientId: String, company: String, role: String, message: String) = authorized {

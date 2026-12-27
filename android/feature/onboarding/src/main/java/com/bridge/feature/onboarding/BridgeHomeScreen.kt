@@ -352,7 +352,30 @@ private fun ColumnScope.CohortsContent(state: CommunityState, viewModel: Communi
         Text(cohort.name, style = MaterialTheme.typography.titleLarge)
         Text("${cohort.topic} · ${cohort.members} members")
         Text(cohort.description)
-        state.cohortPosts.forEach { Text(it.body, modifier = Modifier.padding(vertical = 6.dp)) }
+        state.cohortPosts.forEach { item ->
+            var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+            var comment by rememberSaveable(item.id) { mutableStateOf("") }
+            val discussion = state.discussions[item.id]
+            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(item.body)
+                    TextButton(onClick = {
+                        expanded = !expanded
+                        if (expanded) viewModel.loadDiscussion(item.id)
+                    }) { Text(if (expanded) "Close discussion" else "Discussion") }
+                    if (expanded && discussion != null) {
+                        TextButton(enabled = !state.saving, onClick = {
+                            viewModel.reactToPost(item.id, !discussion.reacted)
+                        }) { Text("${if (discussion.reacted) "Unlike" else "Like"} · ${discussion.reactions}") }
+                        discussion.comments.forEach { Text(it.body, Modifier.padding(vertical = 4.dp)) }
+                        OutlinedTextField(comment, { comment = it }, label = { Text("Comment") })
+                        Button(enabled = !state.saving && comment.isNotBlank(), onClick = {
+                            viewModel.commentOnPost(item.id, comment); comment = ""
+                        }) { Text("Reply") }
+                    }
+                }
+            }
+        }
         var post by rememberSaveable(cohort.id) { mutableStateOf("") }
         Row {
             OutlinedTextField(post, { post = it }, label = { Text("Share with Cohort") }, modifier = Modifier.weight(1f))
@@ -429,6 +452,8 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
     var goal by rememberSaveable { mutableStateOf("") }
     var discoverable by rememberSaveable { mutableStateOf(false) }
     var createOpen by rememberSaveable { mutableStateOf(false) }
+    var inviteOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { viewModel.loadPodInvitations() }
     val openPod = state.selectedPod
     if (openPod != null) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -436,6 +461,18 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
             Column {
                 Text(openPod.name.removePrefix("Demo · "), style = MaterialTheme.typography.titleMedium, color = BridgePalette.navy)
                 Text("${openPod.members}/10 members", style = MaterialTheme.typography.labelSmall, color = BridgePalette.muted)
+            }
+        }
+        if (openPod.role == "ADMIN") {
+            TextButton(onClick = { inviteOpen = !inviteOpen }) { Text("Invite a connection") }
+            if (inviteOpen) {
+                val accepted = state.connections.filter { it.status == "ACCEPTED" }
+                if (accepted.isEmpty()) Text("Connect with a member before inviting them.")
+                accepted.forEach { connection ->
+                    TextButton(enabled = !state.saving, onClick = {
+                        viewModel.inviteToPod(openPod.id, connection.memberId)
+                    }) { Text("Invite ${connection.fullName}") }
+                }
             }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -473,6 +510,19 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
     FeatureHeader("Pods", "Small, focused groups that move together.")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = { createOpen = true }) { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Create Pod") }
+    }
+    state.podInvitations.forEach { invitation ->
+        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Invitation to ${invitation.name}", style = MaterialTheme.typography.titleMedium)
+                Text(invitation.goal, style = MaterialTheme.typography.bodySmall)
+                Row {
+                    Button(enabled = !state.saving, onClick = { viewModel.decidePodInvitation(invitation.id, true) }) { Text("Accept") }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(enabled = !state.saving, onClick = { viewModel.decidePodInvitation(invitation.id, false) }) { Text("Decline") }
+                }
+            }
+        }
     }
     AssistChip(onClick = {}, label = { Text("My Pods  ·  4-week cycles") })
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -606,6 +656,14 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
 @Composable
 private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: CommunityViewModel, onPassport: () -> Unit, onSignOut: () -> Unit) {
     var referralOpen by rememberSaveable { mutableStateOf(false) }
+    var deletionOpen by rememberSaveable { mutableStateOf(false) }
+    var deletionCode by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.deletionConfirmed) { if (state.deletionConfirmed) onSignOut() }
+    var privacyOpen by rememberSaveable { mutableStateOf(false) }
+    var preferencesOpen by rememberSaveable { mutableStateOf(false) }
+    val preferences = state.referralPreferences
+    var capText by rememberSaveable(preferences?.monthlyCap) { mutableStateOf(preferences?.monthlyCap?.toString() ?: "") }
+    var accepts by rememberSaveable(preferences?.acceptsRequests) { mutableStateOf(preferences?.acceptsRequests ?: true) }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
     FeatureHeader("Profile", "Your Bridge profile, score and referral requests.")
     Spacer(Modifier.height(8.dp))
@@ -663,12 +721,83 @@ private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: Communi
             }
         }
     }
+    OutlinedButton(onClick = {
+        preferencesOpen = !preferencesOpen
+        if (preferencesOpen) viewModel.loadReferralPreferences()
+    }, modifier = Modifier.fillMaxWidth()) { Text("Referral preferences") }
+    if (preferencesOpen && preferences != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Accept referral requests", Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = accepts, onCheckedChange = { accepts = it })
+        }
+        OutlinedTextField(
+            capText, { if (it.length <= 3 && it.all(Char::isDigit)) capText = it },
+            label = { Text("Monthly limit (optional, 1–100)") }, modifier = Modifier.fillMaxWidth(),
+        )
+        Button(enabled = !state.saving && (capText.isEmpty() || (capText.toIntOrNull() ?: 0) in 1..100),
+            onClick = { viewModel.saveReferralPreferences(accepts, capText.toIntOrNull()) }) { Text("Save preferences") }
+    }
     Text("Referral activity", style = MaterialTheme.typography.titleMedium, color = BridgePalette.navy, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
     if (state.referrals.isEmpty()) {
         Text("Sent, accepted and declined requests will show up here.", style = MaterialTheme.typography.bodySmall, color = BridgePalette.muted)
     }
     state.referrals.forEach { referral ->
         Text("${referral.company} · ${referral.role} · ${referral.status}", style = MaterialTheme.typography.bodyMedium, color = BridgePalette.ink, modifier = Modifier.padding(vertical = 4.dp))
+        if (referral.status == "SENT" && referral.incoming) {
+            Text(referral.message, style = MaterialTheme.typography.bodySmall)
+            Row {
+                Button(enabled = !state.saving, onClick = { viewModel.decideReferral(referral.id, true) }) { Text("Accept") }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(enabled = !state.saving, onClick = { viewModel.decideReferral(referral.id, false) }) { Text("Decline") }
+            }
+        }
+    }
+    OutlinedButton(onClick = {
+        privacyOpen = !privacyOpen
+        if (privacyOpen) viewModel.loadExports()
+    }, modifier = Modifier.fillMaxWidth()) { Text("Privacy and data") }
+    if (privacyOpen) {
+        Text("Exports include your account email, profile and field sources. Other members’ messages and credentials are excluded.", style = MaterialTheme.typography.bodySmall)
+        Button(enabled = !state.saving, onClick = viewModel::requestExport) { Text("Request data export") }
+        OutlinedButton(enabled = !state.saving, onClick = viewModel::loadExports) { Text("Refresh exports") }
+        state.exports.forEach { job ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(job.status, Modifier.weight(1f))
+                if (job.status == "READY") Button(enabled = !state.saving, onClick = { viewModel.downloadExport(job.id) }) { Text("Open") }
+            }
+        }
+        state.exportContent?.let { content ->
+            val context = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::clearExportContent,
+                title = { Text("Personal data export") },
+                text = { Text("Your export is ready. Choose Share to save it using an app of your choice.") },
+                confirmButton = {
+                    Button(onClick = {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(android.content.Intent.EXTRA_TEXT, content)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(intent, "Share personal data"))
+                        viewModel.clearExportContent()
+                    }) { Text("Share") }
+                },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = viewModel::clearExportContent) { Text("Close") } },
+            )
+        }
+    }
+    if (privacyOpen) {
+        OutlinedButton(onClick = { deletionOpen = !deletionOpen }) { Text("Delete account") }
+        if (deletionOpen) {
+            Text("Deleting revokes account access and removes your profile. Shared content and backups may remain.", style = MaterialTheme.typography.bodySmall)
+            Button(enabled = !state.saving, onClick = viewModel::requestDeletionCode) { Text("Email confirmation code") }
+            if (state.deletionCodeSent) {
+                OutlinedTextField(deletionCode, { if (it.length <= 6 && it.all(Char::isDigit)) deletionCode = it },
+                    label = { Text("Six digit code") })
+                Button(enabled = !state.saving && deletionCode.length == 6,
+                    onClick = { viewModel.confirmDeletion(deletionCode) }) { Text("Confirm account deletion") }
+            }
+        }
     }
     Spacer(Modifier.height(12.dp))
     OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Sign out") }

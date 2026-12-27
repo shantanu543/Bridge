@@ -12,7 +12,7 @@ from app.api.auth import AuthenticatedMember, get_authenticated_member
 from app.db import get_session
 from app.models import (
     BridgeNotification, BridgeUser, Cohort, CohortMembership, CohortPost, ConnectionRequest, DirectConversation,
-    DirectMessage, MemberBlock, MemberReport, Pod, PodMembership, PodMessage, Profile, ReferralRequest,
+    DirectMessage, MemberBlock, MemberReport, Pod, PodMembership, PodMessage, Profile, ReferralRequest, ReferralPreference, PodInvitation, CohortComment, CohortReaction,
 )
 
 router = APIRouter(tags=["Community", "Chat", "Pods", "Referrals", "Safety"])
@@ -41,6 +41,11 @@ class ReferralCreate(BaseModel):
     company: str = Field(min_length=2, max_length=160)
     role: str = Field(min_length=2, max_length=160)
     message: str = Field(min_length=20, max_length=2000)
+
+
+class ReferralPreferences(BaseModel):
+    accepts_requests: bool = True
+    monthly_cap: int | None = Field(default=None, ge=1, le=100)
 
 
 class ReferralDecision(BaseModel):
@@ -176,6 +181,56 @@ async def create_cohort_post(cohort_id: UUID, body: TextBody, member: Authentica
     return {"id": row.id, "author_id": row.author_id, "body": row.body, "created_at": row.created_at}
 
 
+async def _accessible_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> CohortPost:
+    post = await session.get(CohortPost, post_id)
+    membership = None if post is None else await session.scalar(select(CohortMembership.id).where(
+        CohortMembership.cohort_id == post.cohort_id, CohortMembership.user_id == user_id,
+        CohortMembership.status == "ACTIVE"))
+    if post is None or membership is None:
+        raise HTTPException(404, detail={"code": "post_unavailable", "message": "Discussion unavailable."})
+    return post
+
+
+@router.get("/cohort-posts/{post_id}/discussion")
+async def post_discussion(post_id: UUID, member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    await _accessible_post(session, post_id, member.user.id)
+    comments = await session.scalars(select(CohortComment).where(CohortComment.post_id == post_id)
+        .order_by(CohortComment.created_at).limit(100))
+    count = await session.scalar(select(func.count()).select_from(CohortReaction).where(CohortReaction.post_id == post_id))
+    reacted = await session.scalar(select(CohortReaction.id).where(
+        CohortReaction.post_id == post_id, CohortReaction.user_id == member.user.id))
+    return {"comments": [{"id": c.id, "author_id": c.author_id, "body": c.body} for c in comments],
+            "reactions": count or 0, "reacted": reacted is not None}
+
+
+@router.post("/cohort-posts/{post_id}/comments", status_code=201)
+async def comment_on_post(post_id: UUID, body: TextBody,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    await _accessible_post(session, post_id, member.user.id)
+    row = CohortComment(id=uuid4(), post_id=post_id, author_id=member.user.id, body=body.body.strip())
+    session.add(row)
+    await session.commit()
+    return {"id": row.id, "author_id": row.author_id, "body": row.body}
+
+
+@router.put("/cohort-posts/{post_id}/reaction")
+async def react_to_post(post_id: UUID, body: dict[str, bool],
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    await _accessible_post(session, post_id, member.user.id)
+    await session.execute(select(CohortPost.id).where(CohortPost.id == post_id).with_for_update())
+    row = await session.scalar(select(CohortReaction).where(
+        CohortReaction.post_id == post_id, CohortReaction.user_id == member.user.id))
+    if body.get("reacted") and row is None:
+        session.add(CohortReaction(post_id=post_id, user_id=member.user.id))
+    elif not body.get("reacted") and row is not None:
+        await session.delete(row)
+    await session.commit()
+    return {"reacted": bool(body.get("reacted"))}
+
+
 # Bridge Pods: private by default; the capacity check is serialized with a Pod row lock.
 @router.get("/pods")
 async def list_pods(member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> list[dict]:
@@ -183,9 +238,9 @@ async def list_pods(member: AuthenticatedMember = Depends(get_authenticated_memb
     rows = list(await session.scalars(select(Pod).where(or_(Pod.id.in_(member_ids), Pod.discoverable.is_(True))).order_by(Pod.created_at.desc())))
     result = []
     for row in rows:
-        is_member = await session.scalar(select(PodMembership.id).where(PodMembership.pod_id == row.id, PodMembership.user_id == member.user.id))
+        is_member = await session.scalar(select(PodMembership).where(PodMembership.pod_id == row.id, PodMembership.user_id == member.user.id))
         count = await session.scalar(select(func.count()).select_from(PodMembership).where(PodMembership.pod_id == row.id))
-        result.append({"id": row.id, "name": row.name, "goal": row.goal, "status": row.status, "expires_at": row.expires_at, "members": count or 0, "is_member": is_member is not None, "discoverable": row.discoverable})
+        result.append({"id": row.id, "name": row.name, "goal": row.goal, "status": row.status, "expires_at": row.expires_at, "members": count or 0, "is_member": is_member is not None, "role": is_member.role if is_member else None, "discoverable": row.discoverable})
     return result
 
 
@@ -216,6 +271,70 @@ async def join_pod(pod_id: UUID, member: AuthenticatedMember = Depends(get_authe
     return {"pod_id": str(pod_id), "joined": True}
 
 
+@router.post("/pods/{pod_id}/invitations/{invitee_id}", status_code=201)
+async def invite_to_pod(pod_id: UUID, invitee_id: UUID,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    pod = await session.scalar(select(Pod).where(Pod.id == pod_id).with_for_update())
+    admin = await session.scalar(select(PodMembership).where(
+        PodMembership.pod_id == pod_id, PodMembership.user_id == member.user.id, PodMembership.role == "ADMIN"))
+    if not pod or not admin or pod.status != "ACTIVE" or pod.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(403, detail={"code": "pod_unavailable", "message": "Pod administration is unavailable."})
+    await _ensure_connection(session, member.user.id, invitee_id)
+    existing_member = await session.scalar(select(PodMembership.id).where(
+        PodMembership.pod_id == pod_id, PodMembership.user_id == invitee_id))
+    if existing_member:
+        raise HTTPException(409, detail={"code": "already_member", "message": "This person is already a member."})
+    invitation = await session.scalar(select(PodInvitation).where(
+        PodInvitation.pod_id == pod_id, PodInvitation.invitee_id == invitee_id))
+    if invitation is None:
+        invitation = PodInvitation(id=uuid4(), pod_id=pod_id, invitee_id=invitee_id, status="PENDING")
+        session.add(invitation)
+    elif invitation.status == "PENDING":
+        raise HTTPException(409, detail={"code": "already_invited", "message": "An invitation is already pending."})
+    else:
+        invitation.status = "PENDING"
+    session.add(BridgeNotification(id=uuid4(), user_id=invitee_id, kind="POD_INVITATION",
+        title="Bridge Pod invitation", body="A connection invited you to a private Pod.",
+        payload={"invitation_id": str(invitation.id)}))
+    await session.commit()
+    return {"id": invitation.id, "status": invitation.status}
+
+
+@router.get("/pod-invitations")
+async def pod_invitations(member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> list[dict]:
+    rows = await session.execute(select(PodInvitation, Pod).join(Pod, Pod.id == PodInvitation.pod_id).where(
+        PodInvitation.invitee_id == member.user.id, PodInvitation.status == "PENDING"))
+    return [{"id": invitation.id, "pod_id": pod.id, "name": pod.name, "goal": pod.goal}
+            for invitation, pod in rows if pod.status == "ACTIVE" and pod.expires_at > datetime.now(timezone.utc)]
+
+
+@router.post("/pod-invitations/{invitation_id}/decision")
+async def decide_pod_invitation(invitation_id: UUID, body: ReferralDecision,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session)) -> dict:
+    invitation = await session.scalar(select(PodInvitation).where(
+        PodInvitation.id == invitation_id, PodInvitation.invitee_id == member.user.id
+    ).with_for_update())
+    if not invitation or invitation.status != "PENDING":
+        raise HTTPException(404, detail={"code": "invitation_unavailable", "message": "Invitation unavailable."})
+    if body.decision == "ACCEPTED":
+        pod = await session.scalar(select(Pod).where(Pod.id == invitation.pod_id).with_for_update())
+        if not pod or pod.status != "ACTIVE" or pod.expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(409, detail={"code": "pod_archived", "message": "This Pod is archived."})
+        count = await session.scalar(select(func.count()).select_from(PodMembership).where(PodMembership.pod_id == pod.id))
+        if (count or 0) >= 10:
+            raise HTTPException(409, detail={"code": "pod_full", "message": "This Pod is full."})
+        exists = await session.scalar(select(PodMembership.id).where(
+            PodMembership.pod_id == pod.id, PodMembership.user_id == member.user.id))
+        if not exists:
+            session.add(PodMembership(id=uuid4(), pod_id=pod.id, user_id=member.user.id))
+    invitation.status = body.decision
+    await session.commit()
+    return {"id": invitation.id, "status": invitation.status}
+
+
 @router.get("/pods/{pod_id}/messages")
 async def pod_messages(pod_id: UUID, member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> list[dict]:
     membership = await session.scalar(_pod_member_query(pod_id, member.user.id))
@@ -241,6 +360,25 @@ async def send_pod_message(pod_id: UUID, body: TextBody, member: AuthenticatedMe
     return {"id": row.id, "sender_id": row.sender_id, "body": row.body, "created_at": row.created_at}
 
 
+@router.get("/referrals/preferences", response_model=ReferralPreferences)
+async def referral_preferences(member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> ReferralPreferences:
+    row = await session.get(ReferralPreference, member.user.id)
+    return ReferralPreferences(accepts_requests=row.accepts_requests, monthly_cap=row.monthly_cap) if row else ReferralPreferences()
+
+
+@router.put("/referrals/preferences", response_model=ReferralPreferences)
+async def update_referral_preferences(body: ReferralPreferences, member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> ReferralPreferences:
+    await session.scalar(select(BridgeUser).where(BridgeUser.id == member.user.id).with_for_update())
+    row = await session.get(ReferralPreference, member.user.id)
+    if row is None:
+        row = ReferralPreference(user_id=member.user.id)
+        session.add(row)
+    row.accepts_requests = body.accepts_requests
+    row.monthly_cap = body.monthly_cap
+    await session.commit()
+    return body
+
+
 # Referrals: accepted connection required and strict account-lifetime quota.
 @router.get("/referrals/quota")
 async def referral_quota(member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> dict:
@@ -251,13 +389,26 @@ async def referral_quota(member: AuthenticatedMember = Depends(get_authenticated
 @router.get("/referrals")
 async def referral_history(member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> list[dict]:
     rows = list(await session.scalars(select(ReferralRequest).where(or_(ReferralRequest.requester_id == member.user.id, ReferralRequest.recipient_id == member.user.id)).order_by(ReferralRequest.created_at.desc()).limit(100)))
-    return [{"id": row.id, "requester_id": row.requester_id, "recipient_id": row.recipient_id, "company": row.company, "role": row.role, "message": row.message, "status": row.status, "created_at": row.created_at} for row in rows]
+    return [{"id": row.id, "requester_id": row.requester_id, "recipient_id": row.recipient_id, "incoming": row.recipient_id == member.user.id, "company": row.company, "role": row.role, "message": row.message, "status": row.status, "created_at": row.created_at} for row in rows]
 
 
 @router.post("/referrals", status_code=201)
 async def create_referral(body: ReferralCreate, member: AuthenticatedMember = Depends(get_authenticated_member), session: AsyncSession = Depends(get_session)) -> dict:
     await _ensure_connection(session, member.user.id, body.recipient_id)
-    user = await session.scalar(select(BridgeUser).where(BridgeUser.id == member.user.id).with_for_update())
+    # Lock both accounts in a stable order to serialize quota and preference checks.
+    await session.execute(select(BridgeUser.id).where(BridgeUser.id.in_([member.user.id, body.recipient_id])).order_by(BridgeUser.id).with_for_update())
+    preference = await session.get(ReferralPreference, body.recipient_id)
+    if preference and not preference.accepts_requests:
+        raise HTTPException(409, detail={"code": "referrals_disabled", "message": "This member is not accepting referral requests."})
+    if preference and preference.monthly_cap is not None:
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        received = await session.scalar(select(func.count()).select_from(ReferralRequest).where(ReferralRequest.recipient_id == body.recipient_id, ReferralRequest.created_at >= month_start))
+        if (received or 0) >= preference.monthly_cap:
+            raise HTTPException(409, detail={"code": "referral_cap_reached", "message": "This member has reached their monthly referral limit."})
+    duplicate = await session.scalar(select(ReferralRequest.id).where(ReferralRequest.requester_id == member.user.id, ReferralRequest.recipient_id == body.recipient_id, func.lower(ReferralRequest.company) == body.company.strip().lower(), func.lower(ReferralRequest.role) == body.role.strip().lower(), ReferralRequest.status == "SENT"))
+    if duplicate:
+        raise HTTPException(409, detail={"code": "duplicate_referral", "message": "A request for this role is already pending."})
     used = await session.scalar(select(func.count()).select_from(ReferralRequest).where(ReferralRequest.requester_id == member.user.id))
     if (used or 0) >= 10:
         raise HTTPException(409, detail={"code": "referral_quota_reached", "message": "You have used all 10 referral requests available for this account."})

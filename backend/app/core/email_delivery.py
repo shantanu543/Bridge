@@ -27,6 +27,9 @@ async def send_security_code(to_address: str, code: str, purpose: str) -> None:
     if purpose == "verify_email":
         subject = "Verify your Bridge email"
         body = f"Your Bridge verification code is {code}. It expires in 10 minutes."
+    elif purpose == "delete_account":
+        subject = "Confirm Bridge account deletion"
+        body = f"Your Bridge account deletion code is {code}. It expires in 10 minutes."
     else:
         subject = "Reset your Bridge password"
         body = f"Your Bridge password reset code is {code}. It expires in 10 minutes."

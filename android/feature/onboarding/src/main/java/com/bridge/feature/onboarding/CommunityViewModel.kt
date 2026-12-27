@@ -10,6 +10,10 @@ import com.bridge.core.network.CohortPostDto
 import com.bridge.core.network.PodDto
 import com.bridge.core.network.ConversationDto
 import com.bridge.core.network.MessageItemDto
+import com.bridge.core.network.CohortDiscussionDto
+import com.bridge.core.network.PodInvitationDto
+import com.bridge.core.network.ExportJobDto
+import com.bridge.core.network.ReferralPreferencesDto
 import com.bridge.core.network.ReferralDto
 import com.bridge.core.network.ReferralQuotaDto
 import com.bridge.core.network.NotificationDto
@@ -28,12 +32,19 @@ data class CommunityState(
     val connections: List<ConnectionItemDto> = emptyList(),
     val cohorts: List<CohortDto> = emptyList(),
     val selectedCohort: CohortDto? = null,
+    val discussions: Map<String, CohortDiscussionDto> = emptyMap(),
     val cohortPosts: List<CohortPostDto> = emptyList(),
+    val podInvitations: List<PodInvitationDto> = emptyList(),
     val pods: List<PodDto> = emptyList(),
     val conversations: List<ConversationDto> = emptyList(),
     val selectedConversation: ConversationDto? = null,
     val selectedPod: PodDto? = null,
     val messages: List<MessageItemDto> = emptyList(),
+    val deletionConfirmed: Boolean = false,
+    val deletionCodeSent: Boolean = false,
+    val exports: List<ExportJobDto> = emptyList(),
+    val exportContent: String? = null,
+    val referralPreferences: ReferralPreferencesDto? = null,
     val referrals: List<ReferralDto> = emptyList(),
     val referralQuota: ReferralQuotaDto? = null,
     val notifications: List<NotificationDto> = emptyList(),
@@ -160,6 +171,40 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
     fun postToCohort(cohort: CohortDto, body: String) {
         viewModelScope.launch { runCatching { repository.createCohortPost(cohort.id, body) }.onSuccess { selectCohort(cohort) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
     }
+    fun loadDiscussion(id: String) {
+        viewModelScope.launch {
+            runCatching { repository.cohortDiscussion(id) }.onSuccess {
+                mutableState.value = mutableState.value.copy(discussions = mutableState.value.discussions + (id to it))
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun commentOnPost(id: String, body: String) = mutate("Comment added.") {
+        repository.commentOnCohort(id, body)
+        val discussion = repository.cohortDiscussion(id)
+        discussion to { s, v -> s.copy(discussions = s.discussions + (id to v)) }
+    }
+    fun reactToPost(id: String, reacted: Boolean) = mutate("Reaction updated.") {
+        repository.reactToCohort(id, reacted)
+        val discussion = repository.cohortDiscussion(id)
+        discussion to { s, v -> s.copy(discussions = s.discussions + (id to v)) }
+    }
+    fun loadPodInvitations() {
+        viewModelScope.launch {
+            runCatching { repository.loadPodInvitations() }
+                .onSuccess { mutableState.value = mutableState.value.copy(podInvitations = it) }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun inviteToPod(podId: String, userId: String) = mutate("Invitation sent.") {
+        repository.inviteToPod(podId, userId)
+        true to { s, _ -> s }
+    }
+    fun decidePodInvitation(id: String, accept: Boolean) = mutate("Invitation updated.") {
+        repository.decidePodInvitation(id, accept)
+        val invitations = repository.loadPodInvitations()
+        val pods = repository.loadPods()
+        (invitations to pods) to { s, v -> s.copy(podInvitations = v.first, pods = v.second) }
+    }
     fun createPod(name: String, goal: String, discoverable: Boolean) = mutate("Your Pod is ready.") { repository.createPod(name, goal, discoverable); repository.loadPods() to { s, v -> s.copy(pods = v) } }
     fun joinPod(pod: PodDto) = mutate("You joined ${pod.name}.") { repository.joinPod(pod.id); repository.loadPods() to { s, v -> s.copy(pods = v) } }
     fun closeConversation() {
@@ -182,6 +227,41 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
     fun sendPod(pod: PodDto, body: String) {
         viewModelScope.launch { runCatching { repository.sendPodMessage(pod.id, body) }.onSuccess { selectPod(pod) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
     }
+    fun requestDeletionCode() = mutate("Confirmation code sent.") {
+        repository.deletionChallenge()
+        true to { s, v -> s.copy(deletionCodeSent = v) }
+    }
+    fun confirmDeletion(code: String) = mutate("Account access revoked.") {
+        repository.confirmDeletion(code)
+        true to { s, v -> s.copy(deletionConfirmed = v) }
+    }
+    fun loadExports() = mutate("Exports refreshed.") {
+        repository.loadExports() to { s, v -> s.copy(exports = v) }
+    }
+    fun requestExport() = mutate("Export requested.") {
+        repository.requestExport()
+        repository.loadExports() to { s, v -> s.copy(exports = v) }
+    }
+    fun downloadExport(id: String) = mutate("Export ready to share.") {
+        repository.downloadExport(id) to { s, v -> s.copy(exportContent = v) }
+    }
+    fun clearExportContent() { mutableState.value = mutableState.value.copy(exportContent = null) }
+
+    fun loadReferralPreferences() {
+        viewModelScope.launch {
+            runCatching { repository.loadReferralPreferences() }
+                .onSuccess { mutableState.value = mutableState.value.copy(referralPreferences = it, error = null) }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "Could not load preferences.") }
+        }
+    }
+    fun saveReferralPreferences(accepts: Boolean, cap: Int?) = mutate("Referral preferences saved.") {
+        repository.saveReferralPreferences(ReferralPreferencesDto(accepts, cap)) to { s, v -> s.copy(referralPreferences = v) }
+    }
+    fun decideReferral(id: String, accepted: Boolean) = mutate("Referral response saved.") {
+        repository.decideReferral(id, accepted)
+        repository.loadReferrals() to { s, v -> s.copy(referrals = v) }
+    }
+
     fun createReferral(recipient: ConnectionItemDto, company: String, role: String, message: String) = mutate("Referral request sent.") { repository.createReferral(recipient.memberId, company, role, message); val referrals = repository.loadReferrals(); val quota = repository.loadReferralQuota(); (referrals to quota) to { s, v -> s.copy(referrals = v.first, referralQuota = v.second) } }
 
     private fun loadConversations() { viewModelScope.launch { runCatching { repository.loadConversations() }.onSuccess { mutableState.value = mutableState.value.copy(conversations = it) } } }

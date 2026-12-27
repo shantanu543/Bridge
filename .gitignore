@@ -21,6 +21,7 @@ build/
 
 # Android / Gradle / IDE
 .gradle/
+.kotlin/
 **/build/
 local.properties
 android/gradle.properties

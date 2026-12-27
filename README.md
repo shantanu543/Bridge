@@ -38,3 +38,10 @@ The requirements and implementation status are in [docs/implementation-plan.md](
 - Never expose Bridge Score internals, publish resumes by default, or claim a score percentile without audited evidence.
 - Use synthetic/seed data outside production; keep credentials out of source control.
 - See [docs/provider-integration-limitations.md](docs/provider-integration-limitations.md) for dependencies on external access and approvals.
+
+### Personal data exports
+
+Run the export worker alongside the API with `PYTHONPATH=backend python -m app.services.export_worker`.
+The worker produces owner-only profile exports, excluding credentials, raw imports and other
+members' private data. Ready exports expire after 24 hours. Download tokens are single use
+and expire within ten minutes. Android offers an explicit share action for the downloaded JSON.

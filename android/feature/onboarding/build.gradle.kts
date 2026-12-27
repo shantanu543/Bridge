@@ -34,6 +34,7 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.retrofit)
     implementation(project(":feature:auth"))
     ksp(libs.hilt.compiler)

@@ -285,10 +285,16 @@ data class CohortPostCreateDto(val body: String)
 data class CohortPostDto(val id: String, @SerialName("author_id") val authorId: String, val body: String)
 
 @Serializable
+data class CohortDiscussionDto(val comments: List<CohortPostDto>, val reactions: Int, val reacted: Boolean)
+
+@Serializable
+data class ReactionDto(val reacted: Boolean)
+
+@Serializable
 data class PodDto(
     val id: String, val name: String, val goal: String, val status: String,
     @SerialName("expires_at") val expiresAt: String, val members: Int,
-    @SerialName("is_member") val isMember: Boolean, val discoverable: Boolean,
+    @SerialName("is_member") val isMember: Boolean, val discoverable: Boolean, val role: String? = null,
 )
 
 @Serializable
@@ -326,11 +332,38 @@ data class ReferralCreateDto(
 data class ReferralDto(
     val id: String, @SerialName("requester_id") val requesterId: String,
     @SerialName("recipient_id") val recipientId: String,
-    val company: String, val role: String, val message: String, val status: String,
+    val company: String, val role: String, val message: String, val status: String, val incoming: Boolean = false,
+)
+
+@Serializable
+data class PodInvitationDto(@SerialName("id") val id: String, @SerialName("pod_id") val podId: String, val name: String, val goal: String)
+
+@Serializable
+data class PodInvitationResultDto(val id: String, val status: String)
+
+@Serializable
+data class DeletionCodeDto(val code: String)
+
+@Serializable
+data class PrivacyNoticeDto(val message: String, val status: String? = null)
+
+@Serializable
+data class ExportJobDto(val id: String, val status: String, @SerialName("expires_at") val expiresAt: String? = null)
+
+@Serializable
+data class ExportTokenDto(val token: String)
+
+@Serializable
+data class ReferralPreferencesDto(
+    @SerialName("accepts_requests") val acceptsRequests: Boolean = true,
+    @SerialName("monthly_cap") val monthlyCap: Int? = null,
 )
 
 @Serializable
 data class ReferralDecisionDto(val decision: String)
+
+@Serializable
+data class ReferralMutationDto(val id: String, val status: String, val remaining: Int? = null)
 
 @Serializable
 data class MemberReportDto(val reason: String, val details: String? = null)
@@ -442,6 +475,24 @@ interface BridgeAuthApi {
     @POST("api/v1/cohorts/{cohort_id}/posts")
     suspend fun createCohortPost(@Header("Authorization") authorization: String, @retrofit2.http.Path("cohort_id") cohortId: String, @Body body: CohortPostCreateDto): CohortPostDto
 
+    @GET("api/v1/cohort-posts/{id}/discussion")
+    suspend fun cohortDiscussion(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): CohortDiscussionDto
+
+    @POST("api/v1/cohort-posts/{id}/comments")
+    suspend fun commentOnCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: CohortPostCreateDto): CohortPostDto
+
+    @PUT("api/v1/cohort-posts/{id}/reaction")
+    suspend fun reactToCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: ReactionDto): ReactionDto
+
+    @GET("api/v1/pod-invitations")
+    suspend fun podInvitations(@Header("Authorization") authorization: String): List<PodInvitationDto>
+
+    @POST("api/v1/pods/{pod_id}/invitations/{invitee_id}")
+    suspend fun inviteToPod(@Header("Authorization") authorization: String, @retrofit2.http.Path("pod_id") podId: String, @retrofit2.http.Path("invitee_id") inviteeId: String): PodInvitationResultDto
+
+    @POST("api/v1/pod-invitations/{id}/decision")
+    suspend fun decidePodInvitation(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: ReferralDecisionDto): PodInvitationResultDto
+
     @GET("api/v1/pods")
     suspend fun pods(@Header("Authorization") authorization: String): List<PodDto>
 
@@ -466,6 +517,30 @@ interface BridgeAuthApi {
     @POST("api/v1/members/{member_id}/messages")
     suspend fun sendDirectMessage(@Header("Authorization") authorization: String, @retrofit2.http.Path("member_id") memberId: String, @Body body: MessageCreateDto): MessageItemDto
 
+    @POST("api/v1/me/account/deletion/challenge")
+    suspend fun deletionChallenge(@Header("Authorization") authorization: String): PrivacyNoticeDto
+
+    @POST("api/v1/me/account/deletion/confirm")
+    suspend fun confirmDeletion(@Header("Authorization") authorization: String, @Body body: DeletionCodeDto): PrivacyNoticeDto
+
+    @POST("api/v1/me/exports")
+    suspend fun requestExport(@Header("Authorization") authorization: String): ExportJobDto
+
+    @GET("api/v1/me/exports")
+    suspend fun exports(@Header("Authorization") authorization: String): List<ExportJobDto>
+
+    @POST("api/v1/me/exports/{id}/download-token")
+    suspend fun exportToken(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): ExportTokenDto
+
+    @POST("api/v1/me/exports/{id}/download")
+    suspend fun downloadExport(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: ExportTokenDto): kotlinx.serialization.json.JsonObject
+
+    @GET("api/v1/referrals/preferences")
+    suspend fun referralPreferences(@Header("Authorization") authorization: String): ReferralPreferencesDto
+
+    @PUT("api/v1/referrals/preferences")
+    suspend fun saveReferralPreferences(@Header("Authorization") authorization: String, @Body body: ReferralPreferencesDto): ReferralPreferencesDto
+
     @GET("api/v1/referrals/quota")
     suspend fun referralQuota(@Header("Authorization") authorization: String): ReferralQuotaDto
 
@@ -473,10 +548,10 @@ interface BridgeAuthApi {
     suspend fun referrals(@Header("Authorization") authorization: String): List<ReferralDto>
 
     @POST("api/v1/referrals")
-    suspend fun createReferral(@Header("Authorization") authorization: String, @Body request: ReferralCreateDto): Map<String, String>
+    suspend fun createReferral(@Header("Authorization") authorization: String, @Body request: ReferralCreateDto): ReferralMutationDto
 
     @POST("api/v1/referrals/{request_id}/decision")
-    suspend fun decideReferral(@Header("Authorization") authorization: String, @retrofit2.http.Path("request_id") requestId: String, @Body decision: ReferralDecisionDto): Map<String, String>
+    suspend fun decideReferral(@Header("Authorization") authorization: String, @retrofit2.http.Path("request_id") requestId: String, @Body decision: ReferralDecisionDto): ReferralMutationDto
 
     @POST("api/v1/members/{user_id}/block")
     suspend fun blockMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("user_id") userId: String)
