@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import AuthenticatedMember, get_authenticated_member
+from app.api.member_profiles import visible_fields
 from app.api.social_spaces import _ensure_connection
 from app.core.tokens import sha256_hex
 from app.db import get_session
@@ -131,6 +132,7 @@ async def conversations(
             continue
         peer_id = row.member_high_id if row.member_low_id == member.user.id else row.member_low_id
         peer = await session.get(Profile, peer_id)
+        fields = await visible_fields(session, peer_id, member.user.id)
         last = await session.scalar(
             select(DirectMessage)
             .where(DirectMessage.conversation_id == row.id)
@@ -155,7 +157,9 @@ async def conversations(
             {
                 "id": row.id,
                 "member_id": peer_id,
-                "full_name": peer.full_name if peer else "Bridge member",
+                "full_name": (peer.full_name or "Bridge member")
+                if peer and "full_name" in fields
+                else "Bridge member",
                 "last_message": (last.body or "Attachment") if last else None,
                 "unread_count": await session.scalar(query) or 0,
             }

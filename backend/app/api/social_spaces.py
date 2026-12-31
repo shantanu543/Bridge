@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from app.api.auth import AuthenticatedMember, get_authenticated_member
+from app.api.member_profiles import visible_fields
 from app.db import get_session
 from app.models import (
     BridgeNotification,
@@ -628,9 +629,17 @@ async def pod_members(
         .outerjoin(Profile, Profile.user_id == PodMembership.user_id)
         .where(PodMembership.pod_id == pod_id)
     )
-    return [
-        {"user_id": m.user_id, "name": name or "Bridge member", "role": m.role} for m, name in rows
-    ]
+    result = []
+    for membership, name in rows:
+        allowed = await visible_fields(session, membership.user_id, member.user.id)
+        result.append(
+            {
+                "user_id": membership.user_id,
+                "name": (name or "Bridge member") if "full_name" in allowed else "Bridge member",
+                "role": membership.role,
+            }
+        )
+    return result
 
 
 @router.post("/pods/{pod_id}/members/{user_id}/{action}")

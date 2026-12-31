@@ -99,8 +99,13 @@ class OnboardingRepository @Inject constructor(
     suspend fun saveIntents(ids: List<String>): List<IntentDto> =
         authorized { api.saveIntents(it, IntentSelectionDto(ids)) }
 
-    suspend fun discover(query: String? = null, skill: String? = null): List<MemberCardDto> = authorized { api.discover(it, query, skill) }
+    suspend fun discover(query: String? = null, skill: String? = null, location: String? = null): List<MemberCardDto> = authorized { api.discover(it, query, skill, location) }
 
+    suspend fun profilePrivacy() = authorized(api::profilePrivacy)
+    suspend fun saveProfilePrivacy(fields: Map<String, String>) = authorized { api.saveProfilePrivacy(it, com.bridge.core.network.ProfilePrivacyDto(fields)) }
+    suspend fun memberProfile(id: String) = authorized { api.memberProfile(it, id) }
+    suspend fun dismissMember(id: String) = authorized { api.dismissMember(it, id) }
+    suspend fun restoreMember(id: String) = authorized { api.restoreMember(it, id) }
     suspend fun loadConnections(): List<ConnectionItemDto> = authorized(api::connections)
 
     suspend fun requestConnection(memberId: String) = authorized {

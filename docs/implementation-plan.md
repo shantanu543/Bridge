@@ -21,23 +21,23 @@ The local environment now has Java 17, Android SDK, Python virtual environment, 
 
 Implemented: private server-side evidence-completeness scoring, versioned score snapshots/history, not-ready states until a confirmed profile has sufficient evidence, member-safe improvement suggestions, a separate verification state, owner-only Passport API, and Android score ring/Passport view. The internal rubric is persisted separately and omitted from member responses. No provider source contributions, public percentile, public link, or member-visible sharing have been implemented.
 
-Remaining: an authorized reviewer role and audited verification decisions; field-level visibility controls; score visibility controls; explicit share/revoke/expiry flows and share-sheet integration; and member-requested score review. These require product privacy/reviewer policy before they can be safely exposed.
+Implemented: owner-controlled field visibility for member profile views and Discover. Remaining: an authorized reviewer role and audited verification decisions; score visibility controls; explicit share/revoke/expiry flows and share-sheet integration; and member-requested score review. These require product privacy/reviewer policy before they can be safely exposed.
 
 ## Phase 3 — Intents, Discover, Connections, and safety foundation (in progress)
 
-Implemented locally: seeded intent catalog, up to three member intents, discoverable confirmed-profile search with skill/name/headline filters at the API, request/accept/decline lifecycle, accepted-connection conversation creation, blocking and report submission APIs, and a native Discover/Connections UI. Remaining: filters/search UI, full member profile view, safer undo/dismiss controls, report/block UI, and richer authorization regression review.
+Implemented locally: seeded intent catalog, up to three member intents, discoverable confirmed-profile search with skill/name/headline filters at the API, request/accept/decline lifecycle, accepted-connection conversation creation, blocking and report submission APIs, and a native Discover/Connections UI. Implemented: skill/location filters, privacy-filtered member profiles, reversible dismissals, block confirmation and report reason/details UI. Search respects hidden fields. Broader authorization and accessibility review remains.
 
 ## Phase 4 — Chat and notifications (in progress)
 
-Implemented locally: persistent direct messages, accepted-connection checks on read/send, in-app notification persistence for connection/message/referral/group activity, and a native conversation list/message composer/notification inbox. Remaining: WebSocket delivery/reconnect, FCM push, notification preferences, attachment handling, unread synchronization, and messaging rate limits.
+Implemented locally: persistent direct messages, accepted-connection checks on read/send, in-app notification persistence for connection/message/referral/group activity, and a native conversation list/message composer/notification inbox. Implemented for direct chat: live invalidations/reconnect, read cursors and receipts, private bounded attachments and send/upload limits. FCM delivery and notification preferences/quiet hours have been verified locally. Production file scanning, object storage, retention and broader device/network testing remain.
 
 ## Phase 5 — Cohorts (in progress)
 
-Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Remaining: comments/reactions, member directory, private cohorts, moderator actions, and scoped moderation review.
+Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Implemented: member-only comments and reactions. Remaining: member directory, private cohorts, moderator actions, and scoped moderation review.
 
 ## Phase 6 — Pods (in progress)
 
-Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Remaining: member management/admin transfer, resources, archival controls, and shared-block handling inside Pods.
+Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Implemented: member management/admin transfer, resources and archive controls. Remaining: shared-block handling inside Pods and broader lifecycle verification.
 
 ## Phase 7 — Ask for Referral (in progress)
 
@@ -135,3 +135,14 @@ completion secret, one-use callback/completion and callback-log redaction. Provi
 tokens stay on the server during exchange and are not persisted. No email-based
 account merging or professional-field import is performed. PostgreSQL tests mock the
 GitHub exchange. Live verification awaits OAuth application registration and credentials.
+
+## Member profiles and safety iteration
+
+Added owner field audiences (private, connections, members), member-safe profile details,
+skill/location search, persisted not-interested dismissals with undo, report reasons and
+block confirmation. Overall profile visibility, confirmation, account status and blocking
+still gate access. Hidden fields are excluded from search predicates and responses.
+Private names are masked in connection/chat lists and Pod member directories. Default
+card fields retain their existing member audience, while expanded professional fields
+are private until the owner shares them. No resumes, email, source records or score
+internals are included in member profile responses.

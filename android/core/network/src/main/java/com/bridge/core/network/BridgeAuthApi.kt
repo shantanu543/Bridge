@@ -256,6 +256,25 @@ data class IntentDto(val id: String, val slug: String, val label: String, val se
 data class IntentSelectionDto(@SerialName("intent_ids") val intentIds: List<String>)
 
 @Serializable
+data class ProfilePrivacyDto(val fields: Map<String, String>)
+
+@Serializable
+data class MemberProfileDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("full_name") val fullName: String? = null,
+    val headline: String? = null, val summary: String? = null,
+    val location: String? = null,
+    @SerialName("current_role") val currentRole: String? = null,
+    @SerialName("current_company") val currentCompany: String? = null,
+    val skills: List<String> = emptyList(), val intents: List<String> = emptyList(),
+    @SerialName("work_history") val workHistory: List<WorkExperienceDto> = emptyList(),
+    val education: List<EducationDto> = emptyList(),
+    val projects: List<Map<String, String>> = emptyList(),
+    val achievements: List<Map<String, String>> = emptyList(),
+    @SerialName("portfolio_links") val portfolioLinks: List<PortfolioLinkDto> = emptyList(),
+)
+
+@Serializable
 data class MemberCardDto(
     @SerialName("user_id") val userId: String,
     @SerialName("full_name") val fullName: String,
@@ -498,8 +517,23 @@ interface BridgeAuthApi {
     @PUT("api/v1/me/intents")
     suspend fun saveIntents(@Header("Authorization") authorization: String, @Body request: IntentSelectionDto): List<IntentDto>
 
+    @GET("api/v1/me/profile-privacy")
+    suspend fun profilePrivacy(@Header("Authorization") authorization: String): ProfilePrivacyDto
+
+    @PUT("api/v1/me/profile-privacy")
+    suspend fun saveProfilePrivacy(@Header("Authorization") authorization: String, @Body body: ProfilePrivacyDto): ProfilePrivacyDto
+
+    @GET("api/v1/members/{id}/profile")
+    suspend fun memberProfile(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): MemberProfileDto
+
+    @PUT("api/v1/members/{id}/dismiss")
+    suspend fun dismissMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): Map<String, String>
+
+    @retrofit2.http.DELETE("api/v1/members/{id}/dismiss")
+    suspend fun restoreMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): Map<String, String>
+
     @GET("api/v1/discover")
-    suspend fun discover(@Header("Authorization") authorization: String, @retrofit2.http.Query("q") query: String? = null, @retrofit2.http.Query("skill") skill: String? = null): List<MemberCardDto>
+    suspend fun discover(@Header("Authorization") authorization: String, @retrofit2.http.Query("q") query: String? = null, @retrofit2.http.Query("skill") skill: String? = null, @retrofit2.http.Query("location") location: String? = null): List<MemberCardDto>
 
     @GET("api/v1/connections")
     suspend fun connections(@Header("Authorization") authorization: String): List<ConnectionItemDto>

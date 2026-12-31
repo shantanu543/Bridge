@@ -193,6 +193,62 @@ fun BridgeHomeScreen(
 
 @Composable
 private fun ColumnScope.DiscoverContent(state: CommunityState, viewModel: CommunityViewModel) {
+    var skill by rememberSaveable { mutableStateOf("") }
+    var location by rememberSaveable { mutableStateOf("") }
+    var filtersOpen by rememberSaveable { mutableStateOf(false) }
+    var safetyTarget by remember { mutableStateOf<com.bridge.core.network.MemberCardDto?>(null) }
+    var safetyAction by remember { mutableStateOf("") }
+    var reportReason by rememberSaveable { mutableStateOf("OTHER") }
+    var reportDetails by rememberSaveable { mutableStateOf("") }
+    safetyTarget?.let { target ->
+        AlertDialog(onDismissRequest = { safetyTarget = null },
+            title = { Text(if (safetyAction == "block") "Block this member?" else "Report this profile") },
+            text = {
+                Column {
+                    if (safetyAction == "block") Text("This will prevent direct contact and hide your profiles from each other.")
+                    else {
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf("SPAM", "HARASSMENT", "IMPERSONATION", "INAPPROPRIATE", "OTHER").forEach { reason ->
+                                FilterChip(selected = reportReason == reason, onClick = { reportReason = reason }, label = { Text(reason.lowercase().replaceFirstChar { it.uppercase() }) })
+                            }
+                        }
+                        OutlinedTextField(reportDetails, { if (it.length <= 2000) reportDetails = it }, label = { Text("Details (optional)") })
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = !state.saving, onClick = {
+                if (safetyAction == "block") viewModel.block(target)
+                else viewModel.report(target, reportReason, reportDetails.ifBlank { null })
+                safetyTarget = null
+            }) { Text(if (safetyAction == "block") "Block" else "Submit report") } },
+            dismissButton = { TextButton(onClick = { safetyTarget = null }) { Text("Cancel") } })
+    }
+    state.profileTarget?.let { target ->
+        AlertDialog(onDismissRequest = viewModel::closeMemberProfile,
+            title = { Text(state.memberProfile?.fullName ?: target.fullName) },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val profile = state.memberProfile
+                    if (profile == null && state.error == null) CircularProgressIndicator()
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (profile != null) {
+                        profile.headline?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                        profile.summary?.let { Text(it) }
+                        listOfNotNull(profile.currentRole, profile.currentCompany, profile.location).forEach { Text(it) }
+                        if (profile.skills.isNotEmpty()) Text("Skills: " + profile.skills.joinToString(", "))
+                        if (profile.intents.isNotEmpty()) Text("Intents: " + profile.intents.joinToString(", "))
+                        profile.workHistory.forEach { Text(it.role + " · " + it.company); it.description?.let { text -> Text(text) } }
+                        profile.education.forEach { Text(listOfNotNull(it.institution, it.qualification).joinToString(" · ")) }
+                        profile.projects.forEach { Text(it.values.joinToString(" · ")) }
+                        profile.achievements.forEach { Text(it.values.joinToString(" · ")) }
+                        profile.portfolioLinks.forEach { Text(it.label + " · " + it.url) }
+                        Text("Only fields this member has shared with you are shown.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = viewModel::closeMemberProfile) { Text("Close") } },
+            dismissButton = { if (state.error != null) TextButton(onClick = { viewModel.viewMember(target) }) { Text("Retry") } })
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("For you") }
     val topics = listOf("For you", "System design", "Job switch")
@@ -226,10 +282,21 @@ private fun ColumnScope.DiscoverContent(state: CommunityState, viewModel: Commun
         singleLine = true,
         shape = RoundedCornerShape(18.dp),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { viewModel.searchDiscover(query) }),
+        keyboardActions = KeyboardActions(onSearch = { viewModel.searchDiscover(query, skill, location) }),
         colors = fieldColors(),
         modifier = Modifier.fillMaxWidth(),
     )
+    Row {
+        TextButton(enabled = !state.saving, onClick = { viewModel.searchDiscover(query, skill, location) }) { Text("Search") }
+        TextButton(onClick = { filtersOpen = !filtersOpen }) { Text("Filters") }
+        TextButton(enabled = !state.saving, onClick = { query = ""; skill = ""; location = ""; topic = "For you"; viewModel.searchDiscover("") }) { Text("Reset") }
+    }
+    if (filtersOpen) {
+        OutlinedTextField(skill, { skill = it.take(80) }, label = { Text("Skill") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(location, { location = it.take(80) }, label = { Text("Location") }, modifier = Modifier.fillMaxWidth())
+    }
+    if (state.saving) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    state.lastDismissed?.let { TextButton(enabled = !state.saving, onClick = viewModel::undoDismissal) { Text("Undo last dismissal") } }
     Text("Recommended for you", style = MaterialTheme.typography.titleLarge, color = BridgePalette.navy, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
     if (state.members.isEmpty()) {
         Card(Modifier.fillMaxWidth(), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = com.bridge.core.designsystem.BridgePalette.lavender)) {
@@ -270,8 +337,9 @@ private fun ColumnScope.DiscoverContent(state: CommunityState, viewModel: Commun
                             Box {
                                 IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More profile actions", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                    DropdownMenuItem(text = { Text("Report profile") }, onClick = { menuExpanded = false; viewModel.report(member) })
-                                    DropdownMenuItem(text = { Text("Block profile") }, onClick = { menuExpanded = false; viewModel.block(member) })
+                                    DropdownMenuItem(text = { Text("Report profile") }, onClick = { menuExpanded = false; safetyAction = "report"; reportReason = "OTHER"; reportDetails = ""; safetyTarget = member })
+                                    DropdownMenuItem(text = { Text("Block profile") }, onClick = { menuExpanded = false; safetyAction = "block"; safetyTarget = member })
+                                    DropdownMenuItem(text = { Text("Not interested") }, onClick = { menuExpanded = false; viewModel.dismissMember(member) })
                                 }
                             }
                         }
@@ -293,6 +361,7 @@ private fun ColumnScope.DiscoverContent(state: CommunityState, viewModel: Commun
                         }
                         HorizontalDivider(Modifier.padding(top = 14.dp, bottom = 12.dp), color = BridgePalette.line)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { viewModel.viewMember(member) }) { Text("View profile") }
                             when (member.relationship) {
                                 "CONNECTED" -> Surface(shape = MaterialTheme.shapes.small, color = BridgePalette.successSoft) { Text("Connected", modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge, color = BridgePalette.success) }
                                 "REQUEST_SENT" -> Surface(shape = MaterialTheme.shapes.small, color = BridgePalette.lavender) { Text("Request sent", modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge, color = BridgePalette.violet) }
@@ -742,6 +811,30 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
 
 @Composable
 private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: CommunityViewModel, onPassport: () -> Unit, onSignOut: () -> Unit) {
+    var fieldPrivacyOpen by rememberSaveable { mutableStateOf(false) }
+    if (fieldPrivacyOpen) {
+        val fields = state.profilePrivacy
+        var edited by remember(fields) { mutableStateOf(fields ?: emptyMap()) }
+        AlertDialog(onDismissRequest = { fieldPrivacyOpen = false },
+            title = { Text("Profile field visibility") },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                    Text("Your overall profile audience still applies. Hidden fields are excluded from member profiles and discovery.")
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (fields == null) CircularProgressIndicator()
+                    edited.forEach { (key, audience) ->
+                        Text(key.replace('_', ' ').replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleSmall)
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf("private", "connections", "members").forEach { value ->
+                                FilterChip(selected = audience == value, onClick = { edited = edited + (key to value) }, label = { Text(value.replaceFirstChar { it.uppercase() }) })
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = fields != null && !state.saving, onClick = { viewModel.saveProfilePrivacy(edited) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { fieldPrivacyOpen = false }) { Text("Close") } })
+    }
     var referralOpen by rememberSaveable { mutableStateOf(false) }
     var deletionOpen by rememberSaveable { mutableStateOf(false) }
     var deletionCode by rememberSaveable { mutableStateOf("") }
@@ -753,6 +846,7 @@ private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: Communi
     var accepts by rememberSaveable(preferences?.acceptsRequests) { mutableStateOf(preferences?.acceptsRequests ?: true) }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
     FeatureHeader("Profile", "Your Bridge profile, score and referral requests.")
+    OutlinedButton(onClick = { fieldPrivacyOpen = true; viewModel.loadProfilePrivacy() }, modifier = Modifier.fillMaxWidth()) { Text("Profile field visibility") }
     Spacer(Modifier.height(8.dp))
     Card(
         Modifier.fillMaxWidth(),

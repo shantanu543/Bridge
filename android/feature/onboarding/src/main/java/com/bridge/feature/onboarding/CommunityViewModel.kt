@@ -30,6 +30,10 @@ data class CommunityState(
     val notificationPreferences: com.bridge.core.network.NotificationPreferencesDto? = null,
     val liveConnected: Boolean = false,
     val chatSending: Boolean = false,
+    val profileTarget: MemberCardDto? = null,
+    val memberProfile: com.bridge.core.network.MemberProfileDto? = null,
+    val profilePrivacy: Map<String, String>? = null,
+    val lastDismissed: MemberCardDto? = null,
     val loading: Boolean = false,
     val saving: Boolean = false,
     val error: String? = null,
@@ -113,12 +117,45 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         }
     }
 
-    fun searchDiscover(query: String) {
+    private var discoveryQuery = Triple("", "", "")
+    fun searchDiscover(query: String, skill: String = "", location: String = "") {
+        discoveryQuery = Triple(query, skill, location)
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(loading = true, error = null)
-            runCatching { repository.discover(query = query) }
-                .onSuccess { mutableState.value = mutableState.value.copy(loading = false, members = it) }
-                .onFailure { mutableState.value = mutableState.value.copy(loading = false, error = it.message ?: "Search is unavailable.") }
+            mutableState.value = mutableState.value.copy(saving = true, error = null)
+            runCatching { repository.discover(query, skill.ifBlank { null }, location.ifBlank { null }) }
+                .onSuccess { mutableState.value = mutableState.value.copy(saving = false, members = it) }
+                .onFailure { mutableState.value = mutableState.value.copy(saving = false, error = it.message ?: "Search unavailable.") }
+        }
+    }
+    fun viewMember(member: MemberCardDto) {
+        mutableState.value = mutableState.value.copy(profileTarget = member, memberProfile = null, error = null)
+        viewModelScope.launch {
+            runCatching { repository.memberProfile(member.userId) }.onSuccess {
+                if (mutableState.value.profileTarget?.userId == member.userId) mutableState.value = mutableState.value.copy(memberProfile = it)
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "Profile unavailable.") }
+        }
+    }
+    fun closeMemberProfile() { mutableState.value = mutableState.value.copy(profileTarget = null, memberProfile = null, error = null) }
+    fun loadProfilePrivacy() {
+        viewModelScope.launch {
+            runCatching { repository.profilePrivacy() }.onSuccess { mutableState.value = mutableState.value.copy(profilePrivacy = it.fields) }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun saveProfilePrivacy(fields: Map<String, String>) = mutate("Profile visibility saved.") {
+        repository.saveProfilePrivacy(fields) to { s, v -> s.copy(profilePrivacy = v.fields) }
+    }
+    fun dismissMember(member: MemberCardDto) = mutate("Profile dismissed. You can undo this.") {
+        repository.dismissMember(member.userId)
+        member to { s, v -> s.copy(members = s.members.filterNot { it.userId == v.userId }, lastDismissed = v) }
+    }
+    fun undoDismissal() {
+        val dismissed = mutableState.value.lastDismissed ?: return
+        viewModelScope.launch {
+            runCatching { repository.restoreMember(dismissed.userId) }.onSuccess {
+                mutableState.value = mutableState.value.copy(lastDismissed = null)
+                searchDiscover(discoveryQuery.first, discoveryQuery.second, discoveryQuery.third)
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
         }
     }
 
@@ -131,10 +168,10 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         }
     }
 
-    fun report(member: MemberCardDto) {
+    fun report(member: MemberCardDto, reason: String = "OTHER", details: String? = null) {
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(saving = true, error = null)
-            runCatching { repository.reportMember(member.userId, "OTHER", "Reported from Bridge Discover") }
+            runCatching { repository.reportMember(member.userId, reason, details) }
                 .onSuccess { mutableState.value = mutableState.value.copy(saving = false, notice = "Report submitted for review.") }
                 .onFailure { mutableState.value = mutableState.value.copy(saving = false, error = it.message ?: "Could not send report.") }
         }

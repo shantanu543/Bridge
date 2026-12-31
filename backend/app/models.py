@@ -863,3 +863,29 @@ class PushDelivery(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProfilePrivacy(Base):
+    __tablename__ = "profile_privacy"
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    fields: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class DiscoveryDismissal(Base):
+    __tablename__ = "discovery_dismissals"
+    id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    member_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    __table_args__ = (UniqueConstraint("user_id", "member_id", name="uq_discovery_dismissal"),)

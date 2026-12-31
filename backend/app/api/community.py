@@ -1,24 +1,28 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import AuthenticatedMember, get_authenticated_member
+from app.api.member_profiles import DEFAULTS, visible_fields
 from app.db import get_session
 from app.models import (
     BridgeNotification,
     BridgeUser,
     ConnectionRequest,
     DirectConversation,
+    DiscoveryDismissal,
     MemberBlock,
     MemberIntent,
     ProfessionalIntent,
     Profile,
+    ProfilePrivacy,
 )
 
 router = APIRouter(tags=["Discover and Connections"])
@@ -128,6 +132,7 @@ async def save_intents(
 async def discover(
     q: str = Query(default="", max_length=80),
     skill: str | None = Query(default=None, max_length=80),
+    location: str | None = Query(default=None, max_length=80),
     member: AuthenticatedMember = Depends(get_authenticated_member),
     session: AsyncSession = Depends(get_session),
 ) -> list[MemberCard]:
@@ -142,10 +147,38 @@ async def discover(
         )
     )
     excluded = blocked | blocked_by | {member.user.id}
+    connection_exists = (
+        select(ConnectionRequest.id)
+        .where(
+            ConnectionRequest.status == "ACCEPTED",
+            or_(
+                and_(
+                    ConnectionRequest.requester_id == member.user.id,
+                    ConnectionRequest.recipient_id == Profile.user_id,
+                ),
+                and_(
+                    ConnectionRequest.recipient_id == member.user.id,
+                    ConnectionRequest.requester_id == Profile.user_id,
+                ),
+            ),
+        )
+        .exists()
+    )
+
+    def field_visible(key: str) -> Any:
+        audience = func.coalesce(ProfilePrivacy.fields[key].astext, DEFAULTS[key])
+        return or_(audience == "members", and_(audience == "connections", connection_exists))
+
     statement = (
         select(Profile, BridgeUser)
         .join(BridgeUser, BridgeUser.id == Profile.user_id)
+        .outerjoin(ProfilePrivacy, ProfilePrivacy.user_id == Profile.user_id)
         .where(
+            Profile.user_id.not_in(
+                select(DiscoveryDismissal.member_id).where(
+                    DiscoveryDismissal.user_id == member.user.id
+                )
+            ),
             Profile.confirmed_at.is_not(None),
             or_(
                 Profile.visibility == "members",
@@ -178,19 +211,25 @@ async def discover(
         pattern = f"%{term}%"
         statement = statement.where(
             or_(
-                Profile.full_name.ilike(pattern),
-                Profile.headline.ilike(pattern),
-                Profile.summary.ilike(pattern),
-                Profile.current_role.ilike(pattern),
+                and_(field_visible("full_name"), Profile.full_name.ilike(pattern)),
+                and_(field_visible("headline"), Profile.headline.ilike(pattern)),
+                and_(field_visible("summary"), Profile.summary.ilike(pattern)),
+                and_(field_visible("current_role"), Profile.current_role.ilike(pattern)),
             )
         )
     if skill:
         statement = statement.where(
-            Profile.skills.cast(__import__("sqlalchemy").String).ilike(f"%{skill.strip()}%")
+            field_visible("skills"),
+            Profile.skills.cast(__import__("sqlalchemy").String).ilike(f"%{skill.strip()}%"),
+        )
+    if location and location.strip():
+        statement = statement.where(
+            field_visible("location"), Profile.location.ilike(f"%{location.strip()}%")
         )
     results = (await session.execute(statement.order_by(Profile.updated_at.desc()).limit(50))).all()
     cards: list[MemberCard] = []
     for profile, user in results:
+        allowed = await visible_fields(session, user.id, member.user.id)
         intents = list(
             await session.scalars(
                 select(ProfessionalIntent.label)
@@ -228,11 +267,13 @@ async def discover(
         cards.append(
             MemberCard(
                 user_id=user.id,
-                full_name=profile.full_name or "Bridge member",
-                headline=profile.headline,
-                location=profile.location,
-                skills=(profile.skills or [])[:8],
-                intents=intents,
+                full_name=(profile.full_name or "Bridge member")
+                if "full_name" in allowed
+                else "Bridge member",
+                headline=profile.headline if "headline" in allowed else None,
+                location=profile.location if "location" in allowed else None,
+                skills=(profile.skills or [])[:8] if "skills" in allowed else [],
+                intents=intents if "intents" in allowed else [],
                 relationship=relationship,
             )
         )
@@ -261,11 +302,14 @@ async def connections(
     for row in rows:
         other_id = row.recipient_id if row.requester_id == member.user.id else row.requester_id
         profile = await session.get(Profile, other_id)
+        allowed = await visible_fields(session, other_id, member.user.id)
         result.append(
             {
                 "id": row.id,
                 "member_id": other_id,
-                "full_name": profile.full_name if profile else "Bridge member",
+                "full_name": (profile.full_name or "Bridge member")
+                if profile and "full_name" in allowed
+                else "Bridge member",
                 "status": row.status,
                 "incoming": row.recipient_id == member.user.id,
                 "created_at": row.created_at,

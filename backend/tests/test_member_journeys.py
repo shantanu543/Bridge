@@ -20,6 +20,12 @@ def journey(monkeypatch):
     if not url:
         pytest.skip("Set BRIDGE_INTEGRATION_DATABASE_URL to a disposable PostgreSQL database")
     monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "")
+    monkeypatch.setenv("GITHUB_CALLBACK_URL", "")
+    monkeypatch.setenv("EMAIL_TOKEN_PEPPER", "synthetic-integration-pepper-at-least-32-characters")
+    monkeypatch.setenv("PUSH_ENABLED", "false")
+    monkeypatch.setenv("FCM_PROJECT_ID", "")
     get_settings.cache_clear()
     if not url.rsplit("/", 1)[-1].endswith("_test"):
         pytest.fail("Integration database name must end in _test")
@@ -531,3 +537,91 @@ def test_callback_access_log_redacts_query():
     )
     OAuthCallbackFilter().filter(record)
     assert "secret" not in record.getMessage()
+
+
+def test_member_profile_fields_search_dismissal_and_blocks(journey):
+    client, members = journey
+    owner, connection, outsider = members
+    profile_path = "/api/v1/members/" + owner[0] + "/profile"
+    response = client.put(
+        "/api/v1/me/profile",
+        headers=owner[1],
+        json={
+            "full_name": "Synthetic privacy subject",
+            "headline": "Public engineering profile",
+            "summary": "HiddenSummaryNeedle",
+            "skills": ["PrivateSkillNeedle"],
+            "location": "HiddenLocationNeedle",
+            "visibility": "members",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert client.post("/api/v1/me/profile/confirm", headers=owner[1]).status_code == 200
+    initial = client.get(profile_path, headers=outsider[1])
+    assert initial.status_code == 200, initial.text
+    assert "summary" not in initial.json()
+    prefs = {"fields": {"summary": "connections", "skills": "private", "location": "private"}}
+    assert client.put("/api/v1/me/profile-privacy", headers=owner[1], json=prefs).status_code == 200
+    assert (
+        client.get(profile_path, headers=connection[1]).json()["summary"] == "HiddenSummaryNeedle"
+    )
+    hidden = client.get(profile_path, headers=outsider[1]).json()
+    assert "summary" not in hidden and "skills" not in hidden and "location" not in hidden
+    assert "email" not in hidden and "provenance" not in hidden
+    for params in (
+        {"q": "HiddenSummaryNeedle"},
+        {"skill": "PrivateSkillNeedle"},
+        {"location": "HiddenLocationNeedle"},
+    ):
+        results = client.get("/api/v1/discover", headers=outsider[1], params=params)
+        assert results.status_code == 200, results.text
+        assert owner[0] not in [row["user_id"] for row in results.json()]
+    assert owner[0] in [
+        row["user_id"]
+        for row in client.get(
+            "/api/v1/discover", headers=connection[1], params={"q": "HiddenSummaryNeedle"}
+        ).json()
+    ]
+    dismiss_path = "/api/v1/members/" + owner[0] + "/dismiss"
+    assert client.put(dismiss_path, headers=outsider[1]).status_code == 200
+    assert owner[0] not in [
+        row["user_id"] for row in client.get("/api/v1/discover", headers=outsider[1]).json()
+    ]
+    assert client.delete(dismiss_path, headers=outsider[1]).status_code == 200
+    assert owner[0] in [
+        row["user_id"] for row in client.get("/api/v1/discover", headers=outsider[1]).json()
+    ]
+    assert (
+        client.put(
+            "/api/v1/me/profile-privacy", headers=owner[1], json={"fields": {"email": "members"}}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            "/api/v1/me/profile-privacy", headers=owner[1], json={"fields": {"summary": "everyone"}}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/v1/members/" + owner[0] + "/block", headers=outsider[1]).status_code
+        == 204
+    )
+    assert client.get(profile_path, headers=outsider[1]).status_code == 404
+
+
+def test_hidden_name_is_masked_in_connections_and_chat(journey):
+    client, members = journey
+    owner, connection, _ = members
+    client.put(
+        "/api/v1/me/profile-privacy", headers=owner[1], json={"fields": {"full_name": "private"}}
+    )
+    connections = client.get("/api/v1/connections", headers=connection[1]).json()
+    assert connections[0]["full_name"] == "Bridge member"
+    client.post(
+        "/api/v1/members/" + connection[0] + "/messages",
+        headers=owner[1],
+        json={"body": "Synthetic private name check"},
+    )
+    chats = client.get("/api/v1/conversations", headers=connection[1]).json()
+    assert chats[0]["full_name"] == "Bridge member"

@@ -122,3 +122,15 @@ Attachments currently use private database byte storage and file signature check
 Malware scanning, private object storage, orphan cleanup and retention policy remain
 production requirements. PDF contents are not rendered by Bridge. This implementation
 covers direct chat. Pod chat continues to use its existing REST workflow.
+
+## Member profile privacy and discovery
+
+GET/PUT /me/profile-privacy reads or replaces the owner's field-audience map. Supported
+values are private, connections and members. Unknown fields/audiences are rejected.
+Overall profile visibility remains the outer gate. GET /members/{id}/profile returns
+only permitted professional fields and rejects unavailable/blocked profiles.
+
+Discover accepts q, skill and location parameters, all applied with field-visibility
+checks. PUT /members/{id}/dismiss excludes the profile from that viewer's discovery.
+DELETE on the same path restores it. Dismissal does not block contact or alter the
+other member's account. Android offers undo for its most recent dismissal.
