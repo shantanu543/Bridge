@@ -98,3 +98,13 @@ connections-only discovery, referral opt-out, duplicate prevention, quota retent
 after decline, and owner-only single-use profile exports. Discover now enforces
 connections-only visibility. Referral decisions lock their row to serialize responses.
 Tests run on a separate disposable database and leave development accounts unchanged.
+
+## Direct chat iteration on 2026-12-31
+
+Added authenticated live invalidations, Android reconnect with durable REST resync,
+monotonic read cursors, unread counts, read receipts, earlier history loading, bounded
+private attachment upload/download and per-member send/upload limits. Attachment
+support covers PNG, JPEG and PDF up to 2 MiB. PostgreSQL tests exercise live updates,
+reconnect snapshots, read state, file access and send throttling. Production file
+scanning, object storage and retention remain open. Live changes are detected by a
+one-second database check and currently apply to direct conversations.

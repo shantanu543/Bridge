@@ -24,8 +24,11 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 data class CommunityState(
+    val liveConnected: Boolean = false,
+    val chatSending: Boolean = false,
     val loading: Boolean = false,
     val saving: Boolean = false,
     val error: String? = null,
@@ -241,15 +244,115 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
     }
     fun createPod(name: String, goal: String, discoverable: Boolean) = mutate("Your Pod is ready.") { repository.createPod(name, goal, discoverable); repository.loadPods() to { s, v -> s.copy(pods = v) } }
     fun joinPod(pod: PodDto) = mutate("You joined ${pod.name}.") { repository.joinPod(pod.id); repository.loadPods() to { s, v -> s.copy(pods = v) } }
+    private var chatVisible = false
+    fun setChatVisible(visible: Boolean) { chatVisible = visible }
+    private var liveJob: kotlinx.coroutines.Job? = null
+    fun startChatLive() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            var backoff = 1000L
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                try {
+                    repository.chatEvents().collect { sync ->
+                        mutableState.value = mutableState.value.copy(liveConnected = true)
+                        backoff = 1000L
+                        if (sync) {
+                            val conversations = repository.loadConversations()
+                            mutableState.value = mutableState.value.copy(conversations = conversations)
+                            mutableState.value.selectedConversation?.let { refreshChat(it) }
+                        }
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { }
+                mutableState.value = mutableState.value.copy(liveConnected = false)
+                kotlinx.coroutines.delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(30000L)
+            }
+        }
+    }
+    fun stopChatLive() { liveJob?.cancel(); liveJob = null; mutableState.value = mutableState.value.copy(liveConnected = false) }
+    private suspend fun refreshChat(conversation: ConversationDto) {
+        val messages = repository.loadConversationMessages(conversation.id)
+        if (mutableState.value.selectedConversation?.id != conversation.id) return
+        val merged = (mutableState.value.messages + messages).associateBy { it.id }.values.sortedBy { it.createdAt }
+        mutableState.value = mutableState.value.copy(messages = merged)
+        if (chatVisible) messages.lastOrNull()?.let { repository.markChatRead(conversation.id, it.id) }
+        val conversations = repository.loadConversations()
+        mutableState.value = mutableState.value.copy(conversations = conversations)
+    }
+    fun loadOlderMessages(conversation: ConversationDto) {
+        val before = mutableState.value.messages.firstOrNull()?.createdAt ?: return
+        viewModelScope.launch {
+            runCatching { repository.loadConversationMessages(conversation.id, before) }.onSuccess { older ->
+                if (mutableState.value.selectedConversation?.id == conversation.id) {
+                    mutableState.value = mutableState.value.copy(messages = (older + mutableState.value.messages).distinctBy { it.id },
+                        notice = if (older.isEmpty()) "No earlier messages." else null)
+                }
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
     fun closeConversation() {
         mutableState.value = mutableState.value.copy(selectedConversation = null, messages = emptyList())
     }
     fun selectConversation(conversation: ConversationDto) {
         mutableState.value = mutableState.value.copy(selectedConversation = conversation, messages = emptyList(), error = null)
-        viewModelScope.launch { runCatching { repository.loadConversationMessages(conversation.id) }.onSuccess { mutableState.value = mutableState.value.copy(messages = it) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
+        viewModelScope.launch {
+            runCatching { refreshChat(conversation) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
     }
-    fun sendDirect(conversation: ConversationDto, body: String) {
-        viewModelScope.launch { runCatching { repository.sendDirectMessage(conversation.memberId, body) }.onSuccess { selectConversation(conversation); loadConversations() }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
+    fun sendDirect(conversation: ConversationDto, body: String, onSent: () -> Unit = {}) {
+        if (mutableState.value.chatSending) return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(chatSending = true, error = null)
+            runCatching { repository.sendDirectMessage(conversation.memberId, body); refreshChat(conversation) }
+                .onSuccess { onSent() }
+                .onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "Message could not be sent. Retry shortly.") }
+            mutableState.value = mutableState.value.copy(chatSending = false)
+        }
+    }
+    fun sendAttachment(conversation: ConversationDto, uri: android.net.Uri, context: android.content.Context) {
+        if (mutableState.value.chatSending) return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(chatSending = true, error = null)
+            runCatching {
+                val data = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= 2 * 1024 * 1024) { "Maximum attachment size is 2 MiB" }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    } ?: error("File unavailable")
+                }
+                require(data.size <= 2 * 1024 * 1024) { "Maximum attachment size is 2 MiB" }
+                val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: "attachment"
+                repository.sendChatAttachment(conversation, name, data)
+                refreshChat(conversation)
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "Attachment could not be sent.") }
+            mutableState.value = mutableState.value.copy(chatSending = false)
+        }
+    }
+    fun openAttachment(attachment: com.bridge.core.network.ChatAttachmentDto, context: android.content.Context) {
+        viewModelScope.launch {
+            runCatching {
+                val data = repository.downloadChatAttachment(attachment.id)
+                val directory = java.io.File(context.cacheDir, "chat").apply { mkdirs() }
+                directory.listFiles()?.forEach { it.delete() }
+                val file = java.io.File(directory, attachment.id + when (attachment.contentType) { "image/png" -> ".png"; "image/jpeg" -> ".jpg"; else -> ".pdf" })
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeBytes(data) }
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+                context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, attachment.contentType)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }, "Open attachment"))
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "No viewer is available.") }
+        }
     }
     fun closePod() {
         mutableState.value = mutableState.value.copy(selectedPod = null, messages = emptyList())

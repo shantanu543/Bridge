@@ -20,8 +20,6 @@ from app.models import (
     CohortPost,
     CohortReaction,
     ConnectionRequest,
-    DirectConversation,
-    DirectMessage,
     MemberBlock,
     MemberReport,
     Pod,
@@ -114,121 +112,6 @@ def _pod_member_query(pod_id: UUID, user_id: UUID) -> Select[PodMembership]:
     return select(PodMembership).where(
         PodMembership.pod_id == pod_id, PodMembership.user_id == user_id
     )
-
-
-# Bridge Chat: persistent message history is available only to accepted connections.
-@router.get("/conversations")
-async def list_conversations(
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> list[dict]:
-    rows = list(
-        await session.scalars(
-            select(DirectConversation).where(
-                or_(
-                    DirectConversation.member_low_id == member.user.id,
-                    DirectConversation.member_high_id == member.user.id,
-                )
-            )
-        )
-    )
-    output = []
-    for row in rows:
-        peer_id = row.member_high_id if row.member_low_id == member.user.id else row.member_low_id
-        peer = await session.get(Profile, peer_id)
-        last = await session.scalar(
-            select(DirectMessage)
-            .where(DirectMessage.conversation_id == row.id)
-            .order_by(DirectMessage.created_at.desc())
-            .limit(1)
-        )
-        output.append(
-            {
-                "id": row.id,
-                "member_id": peer_id,
-                "full_name": (peer.full_name if peer else None) or "Bridge member",
-                "last_message": last.body if last else None,
-                "updated_at": last.created_at if last else row.created_at,
-            }
-        )
-    return output
-
-
-@router.get("/conversations/{conversation_id}/messages")
-async def list_messages(
-    conversation_id: UUID,
-    before: datetime | None = None,
-    limit: int = Query(default=50, ge=1, le=100),
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> list[dict]:
-    conversation = await session.get(DirectConversation, conversation_id)
-    if conversation is None or member.user.id not in (
-        conversation.member_low_id,
-        conversation.member_high_id,
-    ):
-        raise HTTPException(
-            404, detail={"code": "conversation_unavailable", "message": "Conversation not found."}
-        )
-    peer = (
-        conversation.member_high_id
-        if conversation.member_low_id == member.user.id
-        else conversation.member_low_id
-    )
-    await _ensure_connection(session, member.user.id, peer)
-    query = select(DirectMessage).where(DirectMessage.conversation_id == conversation_id)
-    if before:
-        query = query.where(DirectMessage.created_at < before)
-    rows = list(await session.scalars(query.order_by(DirectMessage.created_at.desc()).limit(limit)))
-    return [
-        {"id": row.id, "sender_id": row.sender_id, "body": row.body, "created_at": row.created_at}
-        for row in reversed(rows)
-    ]
-
-
-@router.post("/members/{peer_id}/messages", status_code=201)
-async def send_message(
-    peer_id: UUID,
-    body: TextBody,
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    await _ensure_connection(session, member.user.id, peer_id)
-    low, high = sorted((member.user.id, peer_id))
-    conversation = await session.scalar(
-        select(DirectConversation).where(
-            DirectConversation.member_low_id == low, DirectConversation.member_high_id == high
-        )
-    )
-    if conversation is None:
-        conversation = DirectConversation(id=uuid4(), member_low_id=low, member_high_id=high)
-        session.add(conversation)
-        await session.flush()
-    row = DirectMessage(
-        id=uuid4(),
-        conversation_id=conversation.id,
-        sender_id=member.user.id,
-        body=body.body.strip(),
-    )
-    session.add(row)
-    session.add(
-        BridgeNotification(
-            id=uuid4(),
-            user_id=peer_id,
-            kind="DIRECT_MESSAGE",
-            title="New Bridge Chat message",
-            body="You received a new message.",
-            payload={"conversation_id": str(conversation.id)},
-        )
-    )
-    await session.commit()
-    return {
-        "id": row.id,
-        "conversation_id": conversation.id,
-        "sender_id": row.sender_id,
-        "body": row.body,
-        "created_at": row.created_at,
-    }
 
 
 # Bridge Cohorts: public directory, explicit membership, member-only discussions.

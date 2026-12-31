@@ -10,6 +10,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
 from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
 from app.api.community import router as community_router
 from app.api.moderation import router as moderation_router
 from app.api.onboarding import router as onboarding_router
@@ -42,6 +43,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(auth_router, prefix=settings.api_prefix)
+app.include_router(chat_router, prefix=settings.api_prefix)
 app.include_router(onboarding_router, prefix=settings.api_prefix)
 app.include_router(passport_router, prefix=settings.api_prefix)
 app.include_router(privacy_router, prefix=settings.api_prefix)

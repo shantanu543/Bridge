@@ -17,6 +17,7 @@ from app.models import (
     AccountDeletionRequest,
     AuthChallenge,
     BridgeUser,
+    ChatAttachment,
     LinkedIdentity,
     PasswordCredential,
     PersonalDataExport,
@@ -212,6 +213,7 @@ async def confirm_deletion(
         delete(ProfileFieldProvenance).where(ProfileFieldProvenance.user_id == user.id)
     )
     await session.execute(delete(PersonalDataExport).where(PersonalDataExport.user_id == user.id))
+    await session.execute(delete(ChatAttachment).where(ChatAttachment.owner_id == user.id))
     profile = await session.get(Profile, user.id)
     if profile:
         profile.full_name = None

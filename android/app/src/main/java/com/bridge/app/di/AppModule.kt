@@ -22,6 +22,10 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object AppModule {
     @Provides
+    @Named("bridgeApiBaseUrl")
+    fun apiBaseUrl(): String = BuildConfig.API_BASE_URL
+
+    @Provides
     @Singleton
     fun provideCredentialManager(@ApplicationContext context: Context): CredentialManager =
         CredentialManager.create(context)

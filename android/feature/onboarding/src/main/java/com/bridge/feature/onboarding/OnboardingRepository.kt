@@ -35,6 +35,9 @@ import com.bridge.core.network.ReferralCreateDto
 import com.bridge.core.network.ReferralDecisionDto
 import com.bridge.core.network.MemberReportDto
 import com.bridge.core.network.NotificationDto
+import kotlinx.coroutines.channels.awaitClose
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import javax.inject.Inject
 import javax.inject.Singleton
 import retrofit2.HttpException
@@ -43,7 +46,39 @@ import retrofit2.HttpException
 class OnboardingRepository @Inject constructor(
     private val api: BridgeAuthApi,
     private val sessionStore: SecureSessionStore,
+    @javax.inject.Named("bridgeApiBaseUrl") private val apiBaseUrl: String,
 ) {
+    private val liveClient = okhttp3.OkHttpClient.Builder().pingInterval(20, java.util.concurrent.TimeUnit.SECONDS).build()
+
+    suspend fun chatEvents(): kotlinx.coroutines.flow.Flow<Boolean> {
+        authorized { api.currentUser(it) }
+        val current = sessionStore.read() ?: error("Sign in to continue.")
+        val url = apiBaseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "api/v1/chat/live"
+        return kotlinx.coroutines.flow.callbackFlow {
+            val socket = liveClient.newWebSocket(okhttp3.Request.Builder().url(url)
+                .header("Authorization", "Bearer " + current.accessToken).build(), object : okhttp3.WebSocketListener() {
+                override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) { trySend(false) }
+                override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                    if (text.contains("sync")) trySend(true)
+                }
+                override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) { close(t) }
+                override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) { close() }
+                override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) { webSocket.close(code, reason); close() }
+            })
+            awaitClose { socket.cancel() }
+        }
+    }
+    suspend fun markChatRead(id: String, messageId: String) = authorized {
+        api.markChatRead(it, id, com.bridge.core.network.ChatReadDto(messageId))
+    }
+    suspend fun sendChatAttachment(conversation: ConversationDto, name: String, data: ByteArray) = authorized {
+        val uploaded = api.uploadChatAttachment(it, conversation.id, name, data.toRequestBody("application/octet-stream".toMediaType()))
+        api.sendDirectMessage(it, conversation.memberId, MessageCreateDto("", uploaded.id))
+    }
+    suspend fun downloadChatAttachment(id: String): ByteArray = authorized {
+        api.downloadChatAttachment(it, id).use { response -> response.bytes() }
+    }
+
     suspend fun loadProfile(): ProfileDto = authorized(api::profile)
 
     suspend fun loadStatus(): OnboardingStatusDto = authorized(api::onboardingStatus)
@@ -110,7 +145,7 @@ class OnboardingRepository @Inject constructor(
     suspend fun loadPodMessages(id: String): List<MessageItemDto> = authorized { api.podMessages(it, id) }
     suspend fun sendPodMessage(id: String, body: String): MessageItemDto = authorized { api.sendPodMessage(it, id, MessageCreateDto(body)) }
     suspend fun loadConversations(): List<ConversationDto> = authorized(api::conversations)
-    suspend fun loadConversationMessages(id: String): List<MessageItemDto> = authorized { api.conversationMessages(it, id) }
+    suspend fun loadConversationMessages(id: String, before: String? = null): List<MessageItemDto> = authorized { api.conversationMessages(it, id, before) }
     suspend fun sendDirectMessage(memberId: String, body: String): MessageItemDto = authorized { api.sendDirectMessage(it, memberId, MessageCreateDto(body)) }
     suspend fun deletionChallenge() = authorized(api::deletionChallenge)
     suspend fun confirmDeletion(code: String) = authorized { api.confirmDeletion(it, DeletionCodeDto(code)) }

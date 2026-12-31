@@ -215,3 +215,115 @@ def test_withdrawal_requires_sender_and_keeps_quota(journey):
         client.post(path + "/decision", headers=guest[1], json={"decision": "ACCEPTED"}).status_code
         == 404
     )
+
+
+def test_chat_live_unread_receipts_attachments_and_limits(journey):
+    client, members = journey
+    sender, recipient, outsider = members
+    sent = client.post(
+        "/api/v1/members/" + recipient[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic live message"},
+    )
+    assert sent.status_code == 201, sent.text
+    conversation = client.get("/api/v1/conversations", headers=recipient[1]).json()[0]
+    cid = conversation["id"]
+    assert conversation["unread_count"] == 1
+    assert (
+        client.get(f"/api/v1/conversations/{cid}/messages", headers=outsider[1]).status_code == 404
+    )
+    with client.websocket_connect("/api/v1/chat/live", headers=recipient[1]) as socket:
+        initial = socket.receive_json()
+        assert initial["type"] == "sync"
+        assert initial["conversations"][0]["unread_count"] == 1
+        update = client.post(
+            "/api/v1/members/" + recipient[0] + "/messages",
+            headers=sender[1],
+            json={"body": "Live update during connection"},
+        )
+        assert update.status_code == 201
+        for _ in range(5):
+            event = socket.receive_json()
+            if event["type"] == "sync":
+                assert event["conversations"][0]["unread_count"] == 2
+                break
+        else:
+            pytest.fail("No live update received")
+    with client.websocket_connect("/api/v1/chat/live", headers=recipient[1]) as reconnected:
+        assert reconnected.receive_json()["conversations"][0]["unread_count"] == 2
+    sent = update
+    assert (
+        client.post(
+            f"/api/v1/conversations/{cid}/read",
+            headers=recipient[1],
+            json={"message_id": sent.json()["id"]},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/conversations", headers=recipient[1]).json()[0]["unread_count"] == 0
+    assert client.get(f"/api/v1/conversations/{cid}/messages", headers=sender[1]).json()[0]["read"]
+    assert (
+        client.post(
+            f"/api/v1/conversations/{cid}/attachments?name=test.txt",
+            headers=sender[1],
+            content=b"unsupported",
+        ).status_code
+        == 415
+    )
+    attachment = client.post(
+        f"/api/v1/conversations/{cid}/attachments?name=test.pdf",
+        headers=sender[1],
+        content=b"%PDF-1.4\nsynthetic test file",
+    )
+    assert attachment.status_code == 201, attachment.text
+    aid = attachment.json()["id"]
+    assert client.get("/api/v1/attachments/" + aid, headers=recipient[1]).status_code == 404
+    assert (
+        client.post(
+            "/api/v1/members/" + recipient[0] + "/messages",
+            headers=sender[1],
+            json={"attachment_id": aid},
+        ).status_code
+        == 201
+    )
+    assert client.get("/api/v1/attachments/" + aid, headers=recipient[1]).status_code == 200
+    assert client.get("/api/v1/attachments/" + aid, headers=outsider[1]).status_code == 404
+    statuses = [
+        client.post(
+            "/api/v1/members/" + recipient[0] + "/messages",
+            headers=sender[1],
+            json={"body": "Synthetic rate check"},
+        ).status_code
+        for _ in range(30)
+    ]
+    assert statuses[-1] == 429
+    assert (
+        client.post(
+            f"/api/v1/conversations/{cid}/read",
+            headers=recipient[1],
+            json={"message_id": sent.json()["id"]},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/conversations", headers=recipient[1]).json()[0]["unread_count"] > 0
+    assert (
+        client.post(
+            f"/api/v1/conversations/{cid}/attachments?name=oversize.pdf",
+            headers=recipient[1],
+            content=b"%PDF-" + b"x" * (2 * 1024 * 1024),
+        ).status_code
+        == 413
+    )
+    client.post("/api/v1/members/" + sender[0] + "/block", headers=recipient[1])
+    assert client.get("/api/v1/attachments/" + aid, headers=recipient[1]).status_code == 403
+    assert client.get("/api/v1/conversations", headers=recipient[1]).json() == []
+
+
+def test_live_socket_rejects_missing_session(journey):
+    client, _ = journey
+    from starlette.websockets import WebSocketDisconnect
+
+    with client.websocket_connect("/api/v1/chat/live") as socket:
+        with pytest.raises(WebSocketDisconnect) as error:
+            socket.receive_json()
+        assert error.value.code == 4401

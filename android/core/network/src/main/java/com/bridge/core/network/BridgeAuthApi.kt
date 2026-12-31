@@ -304,16 +304,24 @@ data class PodCreateDto(
 )
 
 @Serializable
-data class MessageCreateDto(val body: String)
+data class ChatAttachmentDto(val id: String, val name: String, @SerialName("content_type") val contentType: String, val size: Int)
+
+@Serializable
+data class ChatReadDto(@SerialName("message_id") val messageId: String)
+
+@Serializable
+data class MessageCreateDto(val body: String, @SerialName("attachment_id") val attachmentId: String? = null)
 
 @Serializable
 data class MessageItemDto(
     val id: String, @SerialName("sender_id") val senderId: String,
     val body: String, @SerialName("created_at") val createdAt: String,
+    val read: Boolean = false, val attachment: ChatAttachmentDto? = null,
 )
 
 @Serializable
 data class ConversationDto(
+    @SerialName("unread_count") val unreadCount: Int = 0,
     val id: String, @SerialName("member_id") val memberId: String,
     @SerialName("full_name") val fullName: String,
     @SerialName("last_message") val lastMessage: String? = null,
@@ -538,11 +546,20 @@ interface BridgeAuthApi {
     @POST("api/v1/pods/{pod_id}/messages")
     suspend fun sendPodMessage(@Header("Authorization") authorization: String, @retrofit2.http.Path("pod_id") podId: String, @Body body: MessageCreateDto): MessageItemDto
 
+    @POST("api/v1/conversations/{id}/read")
+    suspend fun markChatRead(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body body: ChatReadDto): Map<String, String>
+
+    @POST("api/v1/conversations/{id}/attachments")
+    suspend fun uploadChatAttachment(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Query("name") name: String, @Body body: okhttp3.RequestBody): ChatAttachmentDto
+
+    @GET("api/v1/attachments/{id}")
+    suspend fun downloadChatAttachment(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): okhttp3.ResponseBody
+
     @GET("api/v1/conversations")
     suspend fun conversations(@Header("Authorization") authorization: String): List<ConversationDto>
 
     @GET("api/v1/conversations/{conversation_id}/messages")
-    suspend fun conversationMessages(@Header("Authorization") authorization: String, @retrofit2.http.Path("conversation_id") conversationId: String): List<MessageItemDto>
+    suspend fun conversationMessages(@Header("Authorization") authorization: String, @retrofit2.http.Path("conversation_id") conversationId: String, @retrofit2.http.Query("before") before: String? = null): List<MessageItemDto>
 
     @POST("api/v1/members/{member_id}/messages")
     suspend fun sendDirectMessage(@Header("Authorization") authorization: String, @retrofit2.http.Path("member_id") memberId: String, @Body body: MessageCreateDto): MessageItemDto

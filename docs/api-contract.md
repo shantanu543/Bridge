@@ -96,3 +96,29 @@ Still planned: WebSocket message delivery, FCM/unread notifications, Cohort comm
 - Validate uploaded file type/size/content and store objects privately.
 - Redact sensitive fields from errors/logs. Rate-limit auth, messaging, upload, and referral endpoints.
 - Enforce the intent maximum, Pod membership/capacity, connection-required chat, referral eligibility, and lifetime referral limit in backend transactions.
+
+## Direct chat delivery
+
+Authenticated `WS /api/v1/chat/live` sends `sync` invalidations and heartbeats.
+The Android client reloads durable REST history after reconnect and uses exponential
+retry delays from one to thirty seconds. Sessions, connections and blocks are checked
+on every live snapshot. The server checks database changes once per second.
+
+`POST /conversations/{id}/read` accepts a message ID. Read cursors only advance and
+conversation summaries include `unread_count`. History includes peer read receipts.
+Android marks fetched messages read while the chat screen is visible. The existing
+`before` history parameter loads earlier messages.
+
+Authenticated attachment upload accepts raw PNG, JPEG or PDF data with a `name` query
+parameter at `POST /conversations/{id}/attachments`. Maximum size is 2 MiB. Send the
+returned `attachment_id` with the message. Downloads require active conversation
+access, and recipients can access files only after the message is sent. Android uses
+the system picker and grants a temporary content URI to the selected viewer.
+
+Limits are 30 message sends and 5 uploads per member per UTC minute, enforced in
+PostgreSQL. Responses use HTTP 429 and Retry-After. Failed Android sends retain drafts.
+
+Attachments currently use private database byte storage and file signature checks.
+Malware scanning, private object storage, orphan cleanup and retention policy remain
+production requirements. PDF contents are not rendered by Bridge. This implementation
+covers direct chat. Pod chat continues to use its existing REST workflow.

@@ -93,6 +93,16 @@ fun BridgeHomeScreen(
     onPassport: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) viewModel.startChatLive()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) viewModel.stopChatLive()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) viewModel.startChatLive()
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); viewModel.stopChatLive() }
+    }
     val systemView = LocalView.current
     SideEffect {
         (systemView.context as? Activity)?.window?.let { window ->
@@ -631,6 +641,10 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
 
 @Composable
 private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityViewModel) {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        viewModel.setChatVisible(true)
+        onDispose { viewModel.setChatVisible(false) }
+    }
     val conversation = state.selectedConversation
     if (conversation == null) {
         FeatureHeader("Chat", "Start a 1:1 conversation after a connection is accepted.")
@@ -648,6 +662,7 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(displayName(item.fullName), style = MaterialTheme.typography.titleMedium, color = BridgePalette.navy)
+                            if (item.unreadCount > 0) Text("${item.unreadCount} unread", color = BridgePalette.violet)
                             Text(item.lastMessage ?: "Start a conversation", style = MaterialTheme.typography.bodySmall, color = BridgePalette.muted, maxLines = 2)
                         }
                     }
@@ -661,9 +676,10 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
         TextButton(onClick = viewModel::closeConversation) { Text("Back") }
         Column {
             Text(displayName(conversation.fullName), style = MaterialTheme.typography.titleMedium, color = BridgePalette.navy)
-            Text("1:1", style = MaterialTheme.typography.labelSmall, color = BridgePalette.muted)
+            Text(if (state.liveConnected) "Live" else "Reconnecting…", style = MaterialTheme.typography.labelSmall, color = BridgePalette.muted)
         }
     }
+    TextButton(onClick = { viewModel.loadOlderMessages(conversation) }) { Text("Load earlier messages") }
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(state.messages, key = { it.id }) { message ->
             val mine = message.senderId != conversation.memberId
@@ -678,16 +694,28 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
                     color = if (mine) BridgePalette.violet else BridgePalette.white,
                     modifier = Modifier.fillMaxWidth(0.82f),
                 ) {
+                    Column {
                     Text(
                         message.body,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         color = if (mine) BridgePalette.white else BridgePalette.ink,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    message.attachment?.let { attachment ->
+                        TextButton(onClick = { viewModel.openAttachment(attachment, context) }) { Text(attachment.name, color = if (mine) BridgePalette.white else BridgePalette.violet) }
+                    }
+                    if (mine && message.read) Text("Read", Modifier.padding(8.dp), color = BridgePalette.white, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.sendAttachment(conversation, uri, context)
+    }
+    TextButton(enabled = !state.chatSending, onClick = { picker.launch(arrayOf("image/png", "image/jpeg", "application/pdf")) }) { Text("Attach file (up to 2 MiB)") }
     var draft by rememberSaveable(conversation.id) { mutableStateOf("") }
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         OutlinedTextField(
@@ -700,8 +728,8 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
         )
         Spacer(Modifier.width(8.dp))
         Button(
-            enabled = draft.isNotBlank(),
-            onClick = { viewModel.sendDirect(conversation, draft); draft = "" },
+            enabled = draft.isNotBlank() && !state.chatSending,
+            onClick = { viewModel.sendDirect(conversation, draft) { draft = "" } },
             shape = androidx.compose.foundation.shape.CircleShape,
             modifier = Modifier.size(48.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
