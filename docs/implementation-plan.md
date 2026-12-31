@@ -122,3 +122,16 @@ Live FCM delivery was verified on the Android emulator with a synthetic demo eve
 The device registered successfully, the outbox recorded SENT and Android displayed
 an alert with generic text. Local ADC is configured. Fourteen backend tests and
 Android build/lint checks pass for this iteration.
+
+## Xpo Labs policy drafts and GitHub sign-in
+
+Recorded Xpo Labs, joinabridge@gmail.com, joinabridge.com and the GitHub owner
+shantanu543. Draft Terms and Privacy documents are under docs/legal. They have no
+effective date and have not been activated as onboarding policies. Jurisdiction,
+registered address, launch markets, member age and retention decisions remain open.
+
+GitHub authorization-code sign-in is implemented with state, PKCE, a separate Android
+completion secret, one-use callback/completion and callback-log redaction. Provider
+tokens stay on the server during exchange and are not persisted. No email-based
+account merging or professional-field import is performed. PostgreSQL tests mock the
+GitHub exchange. Live verification awaits OAuth application registration and credentials.

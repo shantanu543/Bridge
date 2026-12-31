@@ -24,6 +24,19 @@ class AuthRepository @Inject constructor(
 ) {
     suspend fun signInLocalDemo(): StoredBridgeSession = persistSession(api.createDevDemoSession())
 
+    suspend fun signInWithGithub(activity: Activity): StoredBridgeSession {
+        val started = api.githubStart()
+        activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse(started.authorizationUrl)))
+        repeat(200) {
+            kotlinx.coroutines.delay(3000)
+            val result = api.githubComplete(com.bridge.core.network.GithubCompleteDto(started.challengeId, started.pollingSecret))
+            val session = result.session
+            if (result.status == "complete" && session != null) return persistSession(session)
+        }
+        error("GitHub sign-in expired. Return to Bridge and try again.")
+    }
+
     suspend fun signInWithGoogle(activity: Activity): StoredBridgeSession {
         val challenge = api.googleChallenge()
         val idToken = googleCredentialClient.requestIdToken(activity, challenge.nonce)

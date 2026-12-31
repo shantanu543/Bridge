@@ -94,9 +94,11 @@ fun BridgeNavHost(authViewModel: AuthViewModel, allowLocalDemo: Boolean = false)
                             if (activity != null) authViewModel.signInGoogle(activity)
                             else authViewModel.showError("Google sign-in is unavailable in this window.")
                         }
-                        ExternalIdentityProvider.GITHUB -> authViewModel.showError(
-                            "GitHub sign-in requires its approved OAuth app configuration.",
-                        )
+                        ExternalIdentityProvider.GITHUB -> {
+                            val activity = context as? Activity
+                            if (activity != null) authViewModel.signInGithub(activity)
+                            else authViewModel.showError("GitHub sign-in is unavailable in this window.")
+                        }
                         ExternalIdentityProvider.LINKEDIN -> authViewModel.showError(
                             "LinkedIn sign-in requires its approved OAuth app configuration.",
                         )

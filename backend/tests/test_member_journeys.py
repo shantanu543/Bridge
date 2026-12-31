@@ -444,3 +444,90 @@ def test_quiet_hours_cross_midnight():
     assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 23, tzinfo=UTC)) == "DEFER"
     assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 6, tzinfo=UTC)) == "DEFER"
     assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 7, tzinfo=UTC)) == "SEND"
+
+
+def test_github_state_pkce_completion_and_replay(journey, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from app.api import github_auth
+    from app.core.config import get_settings
+    from pydantic import SecretStr
+
+    client, _ = journey
+    settings = get_settings()
+    settings.github_client_id = "synthetic-github-client"
+    settings.github_client_secret = SecretStr("synthetic-github-secret")
+    settings.github_callback_url = "http://10.0.2.2:8001/api/v1/auth/github/callback"
+    settings.email_token_pepper = SecretStr("synthetic-test-pepper-at-least-32-characters")
+    response = client.post("/api/v1/auth/github/start")
+    assert response.status_code == 200, response.text
+    started = response.json()
+    params = parse_qs(urlparse(started["authorization_url"]).query)
+    assert params["code_challenge_method"] == ["S256"]
+    assert params["scope"] == ["read:user"]
+    complete = {
+        "challenge_id": started["challenge_id"],
+        "polling_secret": started["polling_secret"],
+    }
+    assert (
+        client.post(
+            "/api/v1/auth/github/complete",
+            json={**complete, "polling_secret": "incorrect-secret-at-least-20-chars"},
+        ).status_code
+        == 400
+    )
+    assert client.post("/api/v1/auth/github/complete", json=complete).json()["status"] == "pending"
+    calls = []
+    monkeypatch.setattr(
+        github_auth, "fetch_identity", lambda *args: calls.append(args[:2]) or {"id": "987654321"}
+    )
+    state = params["state"][0]
+    assert (
+        client.get(
+            "/api/v1/auth/github/callback",
+            params={"state": "forged-state", "code": "synthetic-code"},
+        ).status_code
+        == 400
+    )
+    assert not calls
+    callback = client.get(
+        "/api/v1/auth/github/callback", params={"state": state, "code": "synthetic-code"}
+    )
+    assert callback.status_code == 200, callback.text
+    assert "no-store" in callback.headers["cache-control"]
+    assert len(calls) == 1
+    assert (
+        client.get(
+            "/api/v1/auth/github/callback", params={"state": state, "code": "synthetic-code"}
+        ).status_code
+        == 400
+    )
+    result = client.post("/api/v1/auth/github/complete", json=complete)
+    assert result.status_code == 200, result.text
+    assert result.json()["session"]["access_token"]
+    assert client.post("/api/v1/auth/github/complete", json=complete).status_code == 400
+    # Provider tokens never appear in the result.
+    assert "github_token" not in result.text
+
+
+def test_github_unconfigured_is_explicit(journey):
+    client, _ = journey
+    assert client.post("/api/v1/auth/github/start").status_code == 503
+
+
+def test_callback_access_log_redacts_query():
+    import logging
+
+    from app.core.logging_filters import OAuthCallbackFilter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        "%s %s %s %s %s",
+        ("client", "GET", "/api/v1/auth/github/callback?code=secret&state=secret", "1.1", 200),
+        None,
+    )
+    OAuthCallbackFilter().filter(record)
+    assert "secret" not in record.getMessage()

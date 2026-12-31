@@ -9,6 +9,18 @@ import retrofit2.http.PUT
 import retrofit2.http.Header
 
 @Serializable
+data class GithubStartDto(@SerialName("challenge_id") val challengeId: String,
+    @SerialName("polling_secret") val pollingSecret: String,
+    @SerialName("authorization_url") val authorizationUrl: String)
+
+@Serializable
+data class GithubCompleteDto(@SerialName("challenge_id") val challengeId: String,
+    @SerialName("polling_secret") val pollingSecret: String)
+
+@Serializable
+data class GithubResultDto(val status: String, val session: SessionDto? = null)
+
+@Serializable
 data class GoogleChallengeDto(
     @SerialName("challenge_id") val challengeId: String,
     val nonce: String,
@@ -411,6 +423,12 @@ data class NotificationDto(
 )
 
 interface BridgeAuthApi {
+    @POST("api/v1/auth/github/start")
+    suspend fun githubStart(): GithubStartDto
+
+    @POST("api/v1/auth/github/complete")
+    suspend fun githubComplete(@Body body: GithubCompleteDto): GithubResultDto
+
     @POST("api/v1/auth/dev/session")
     suspend fun createDevDemoSession(): SessionDto
 

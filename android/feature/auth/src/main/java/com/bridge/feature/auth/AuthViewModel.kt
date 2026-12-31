@@ -39,6 +39,11 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun signInGithub(activity: Activity) = launchAuth {
+        val session = repository.signInWithGithub(activity)
+        mutableState.value = AuthUiState(session = session)
+    }
+
     fun signInGoogle(activity: Activity) = launchAuth {
         val session = repository.signInWithGoogle(activity)
         mutableState.value = AuthUiState(session = session)

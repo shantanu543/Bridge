@@ -12,6 +12,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    company_name: str = "Xpo Labs"
+    support_email: str = "joinabridge@gmail.com"
+    website_url: str = "https://joinabridge.com"
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = None
+    github_callback_url: str | None = None
     fcm_project_id: str | None = None
     push_enabled: bool = False
     app_name: str = "Bridge API"
