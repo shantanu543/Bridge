@@ -33,3 +33,6 @@ captures/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Local Firebase project configuration
+**/google-services.json

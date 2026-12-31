@@ -6,6 +6,12 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Firebase configuration is optional for builds without a local project file.
+if (file("src/dev/google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+    tasks.matching { it.name.contains("GoogleServices") && !it.name.contains("Dev") }.configureEach { enabled = false }
+}
+
 android {
     namespace = "com.bridge.app"
     compileSdk = 35
