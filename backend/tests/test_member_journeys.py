@@ -30,7 +30,7 @@ def journey(monkeypatch):
     with Session(engine) as session:
         for index in range(3):
             user = BridgeUser(
-                id=uuid4(), email=f"journey-{uuid4()}@example.invalid", account_status="active"
+                id=uuid4(), email=f"journey-{uuid4()}@example.com", account_status="active"
             )
             session.add(user)
             session.flush()
@@ -220,6 +220,8 @@ def test_withdrawal_requires_sender_and_keeps_quota(journey):
 def test_chat_live_unread_receipts_attachments_and_limits(journey):
     client, members = journey
     sender, recipient, outsider = members
+    assert client.get("/api/v1/auth/me", headers=sender[1]).status_code == 200
+
     sent = client.post(
         "/api/v1/members/" + recipient[0] + "/messages",
         headers=sender[1],
@@ -327,3 +329,19 @@ def test_live_socket_rejects_missing_session(journey):
         with pytest.raises(WebSocketDisconnect) as error:
             socket.receive_json()
         assert error.value.code == 4401
+
+
+def test_demo_account_can_authenticate_before_live_connection(journey):
+    client, members = journey
+    user_id, headers = members[0]
+    engine = create_engine(
+        os.environ["BRIDGE_INTEGRATION_DATABASE_URL"].replace("+asyncpg", "+psycopg")
+    )
+    with Session(engine) as session:
+        user = session.get(BridgeUser, user_id)
+        user.email = "local-demo@bridge.invalid"
+        session.commit()
+    engine.dispose()
+    response = client.get("/api/v1/auth/me", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["email"] is None

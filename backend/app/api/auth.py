@@ -1203,7 +1203,7 @@ async def current_user(
     user = member.user
     return CurrentUserResponse(
         id=user.id,
-        email=user.email,
+        email=None if user.email and user.email.endswith("@bridge.invalid") else user.email,
         email_verified=user.email_verified_at is not None,
         account_status=user.account_status,
         created_at=user.created_at,
