@@ -41,7 +41,7 @@ Implemented locally: private-by-default creation, optional discoverable join, tr
 
 ## Phase 7 — Ask for Referral (in progress)
 
-Implemented locally: accepted-connection eligibility, request state/history and recipient response, account-lifetime quota of 10 serialized by a per-account database lock, and native request/history UI. Implemented: recipient opt out and monthly caps, duplicate pending request prevention, and recipient response controls. Remaining: idempotency/rate limits, withdrawal rules, and additional anti-abuse review.
+Implemented locally: accepted-connection eligibility, request state/history and recipient response, account-lifetime quota of 10 serialized by a per-account database lock, and native request/history UI. Implemented: recipient opt out and monthly caps, duplicate pending request prevention, and recipient response controls. Implemented: sender-only withdrawal of pending requests with a confirmation dialog and unchanged lifetime quota. Remaining: idempotency/rate limits and additional anti-abuse review.
 
 ## Account controls
 

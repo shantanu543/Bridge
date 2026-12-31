@@ -189,3 +189,29 @@ def test_export_owner_only_and_single_use_download(journey):
     assert response.json()["profile"]["full_name"] == "Synthetic member 0"
     assert "password" not in response.json()
     assert client.post(path + "/download", headers=owner[1], json=token).status_code == 404
+
+
+def test_withdrawal_requires_sender_and_keeps_quota(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    sent = client.post(
+        "/api/v1/referrals",
+        headers=owner[1],
+        json={
+            "recipient_id": guest[0],
+            "company": "Synthetic company",
+            "role": "Test role",
+            "message": "Synthetic request to verify referral withdrawal.",
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    path = "/api/v1/referrals/" + sent.json()["id"]
+    for unauthorized in (guest, outsider):
+        assert client.post(path + "/withdraw", headers=unauthorized[1]).status_code == 404
+    assert client.post(path + "/withdraw", headers=owner[1]).json()["status"] == "WITHDRAWN"
+    assert client.get("/api/v1/referrals/quota", headers=owner[1]).json()["used"] == 1
+    assert client.post(path + "/withdraw", headers=owner[1]).status_code == 404
+    assert (
+        client.post(path + "/decision", headers=guest[1], json={"decision": "ACCEPTED"}).status_code
+        == 404
+    )

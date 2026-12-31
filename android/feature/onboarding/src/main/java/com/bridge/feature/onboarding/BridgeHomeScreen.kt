@@ -799,6 +799,17 @@ private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: Communi
     }
     state.referrals.forEach { referral ->
         Text("${referral.company} · ${referral.role} · ${referral.status}", style = MaterialTheme.typography.bodyMedium, color = BridgePalette.ink, modifier = Modifier.padding(vertical = 4.dp))
+        if (referral.status == "SENT" && !referral.incoming) {
+            var confirmWithdraw by rememberSaveable(referral.id) { mutableStateOf(false) }
+            TextButton(enabled = !state.saving, onClick = { confirmWithdraw = true }) { Text("Withdraw request") }
+            if (confirmWithdraw) AlertDialog(
+                onDismissRequest = { confirmWithdraw = false },
+                title = { Text("Withdraw referral request?") },
+                text = { Text("This request will close. It still counts toward your 10 lifetime requests.") },
+                confirmButton = { TextButton(onClick = { confirmWithdraw = false; viewModel.withdrawReferral(referral.id) }) { Text("Withdraw") } },
+                dismissButton = { TextButton(onClick = { confirmWithdraw = false }) { Text("Cancel") } },
+            )
+        }
         if (referral.status == "SENT" && referral.incoming) {
             Text(referral.message, style = MaterialTheme.typography.bodySmall)
             Row {

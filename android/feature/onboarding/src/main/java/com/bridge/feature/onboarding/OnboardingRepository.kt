@@ -128,6 +128,7 @@ class OnboardingRepository @Inject constructor(
     suspend fun createReferral(recipientId: String, company: String, role: String, message: String) = authorized {
         api.createReferral(it, ReferralCreateDto(recipientId, company, role, message))
     }
+    suspend fun withdrawReferral(id: String) = authorized { api.withdrawReferral(it, id) }
     suspend fun decideReferral(id: String, accepted: Boolean) = authorized {
         api.decideReferral(it, id, ReferralDecisionDto(if (accepted) "ACCEPTED" else "DECLINED"))
     }

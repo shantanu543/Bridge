@@ -580,6 +580,9 @@ interface BridgeAuthApi {
     @POST("api/v1/referrals")
     suspend fun createReferral(@Header("Authorization") authorization: String, @Body request: ReferralCreateDto): ReferralMutationDto
 
+    @POST("api/v1/referrals/{request_id}/withdraw")
+    suspend fun withdrawReferral(@Header("Authorization") authorization: String, @retrofit2.http.Path("request_id") requestId: String): ReferralMutationDto
+
     @POST("api/v1/referrals/{request_id}/decision")
     suspend fun decideReferral(@Header("Authorization") authorization: String, @retrofit2.http.Path("request_id") requestId: String, @Body decision: ReferralDecisionDto): ReferralMutationDto
 

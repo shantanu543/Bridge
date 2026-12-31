@@ -1116,6 +1116,35 @@ async def create_referral(
     return {"id": row.id, "status": row.status, "remaining": 9 - (used or 0)}
 
 
+@router.post("/referrals/{request_id}/withdraw")
+async def withdraw_referral(
+    request_id: UUID,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    row = await session.get(ReferralRequest, request_id, with_for_update=True)
+    if row is None or row.requester_id != member.user.id or row.status != "SENT":
+        raise HTTPException(
+            404,
+            detail={
+                "code": "referral_unavailable",
+                "message": "Pending referral request unavailable.",
+            },
+        )
+    row.status = "WITHDRAWN"
+    session.add(
+        BridgeNotification(
+            user_id=row.recipient_id,
+            kind="REFERRAL_WITHDRAWN",
+            title="Referral request withdrawn",
+            body="A connection withdrew their referral request.",
+            payload={"request_id": str(row.id)},
+        )
+    )
+    await session.commit()
+    return {"id": row.id, "status": row.status}
+
+
 @router.post("/referrals/{request_id}/decision")
 async def decide_referral(
     request_id: UUID,

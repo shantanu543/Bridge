@@ -291,6 +291,10 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
     fun saveReferralPreferences(accepts: Boolean, cap: Int?) = mutate("Referral preferences saved.") {
         repository.saveReferralPreferences(ReferralPreferencesDto(accepts, cap)) to { s, v -> s.copy(referralPreferences = v) }
     }
+    fun withdrawReferral(id: String) = mutate("Referral request withdrawn. Lifetime quota is unchanged.") {
+        repository.withdrawReferral(id)
+        repository.loadReferrals() to { s, v -> s.copy(referrals = v) }
+    }
     fun decideReferral(id: String, accepted: Boolean) = mutate("Referral response saved.") {
         repository.decideReferral(id, accepted)
         repository.loadReferrals() to { s, v -> s.copy(referrals = v) }
