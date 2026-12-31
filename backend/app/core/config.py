@@ -12,6 +12,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    fcm_project_id: str | None = None
+    push_enabled: bool = False
     app_name: str = "Bridge API"
     environment: Literal["dev", "stag", "prod"] = Field(
         default="dev",

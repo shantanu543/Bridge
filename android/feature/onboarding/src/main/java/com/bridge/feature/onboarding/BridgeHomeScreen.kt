@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -112,7 +113,9 @@ fun BridgeHomeScreen(
         }
     }
     val state by viewModel.state.collectAsState()
-    var selected by remember { mutableIntStateOf(0) }
+    val openNotifications = (androidx.compose.ui.platform.LocalContext.current as? Activity)?.intent?.getBooleanExtra("open_notifications", false) == true
+    var selected by remember { mutableIntStateOf(if (openNotifications) 6 else 0) }
+    LaunchedEffect(openNotifications) { if (openNotifications) viewModel.loadNotifications() }
     val overlayOpen = state.selectedConversation != null || state.selectedPod != null || state.selectedCohort != null || selected >= 5
     BackHandler(enabled = overlayOpen) {
         when {
@@ -951,6 +954,45 @@ private fun initials(name: String): String =
 
 @Composable
 private fun ColumnScope.NotificationsContent(state: CommunityState, viewModel: CommunityViewModel) {
+    LaunchedEffect(Unit) { viewModel.loadNotificationPreferences() }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.enablePushNotifications()
+    }
+    TextButton(onClick = {
+        if (android.os.Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        else viewModel.enablePushNotifications()
+    }) { Text("Enable notifications on this device") }
+    TextButton(onClick = { settingsOpen = !settingsOpen }) { Text("Notification preferences") }
+    state.notificationPreferences?.let { preferences ->
+        var edited by remember(preferences) { mutableStateOf(preferences) }
+        var start by remember(preferences) { mutableStateOf(preferences.quietStart?.toString() ?: "") }
+        var end by remember(preferences) { mutableStateOf(preferences.quietEnd?.toString() ?: "") }
+        var zone by remember(preferences) { mutableStateOf(preferences.timezone) }
+        if (settingsOpen) {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                listOf("Push notifications" to edited.pushEnabled, "Messages" to edited.messages,
+                    "Connections" to edited.connections, "Cohorts and Pods" to edited.groups, "Referrals" to edited.referrals).forEachIndexed { index, (label, enabled) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f))
+                        androidx.compose.material3.Switch(enabled, { value -> edited = when(index) {
+                            0 -> edited.copy(pushEnabled = value)
+                            1 -> edited.copy(messages = value)
+                            2 -> edited.copy(connections = value)
+                            3 -> edited.copy(groups = value)
+                            else -> edited.copy(referrals = value)
+                        } })
+                    }
+                }
+                Text("Quiet hours pause push alerts. Your inbox remains available.")
+                OutlinedTextField(start, { start = it }, label = { Text("Start hour (0–23, optional)") })
+                OutlinedTextField(end, { end = it }, label = { Text("End hour (0–23, optional)") })
+                OutlinedTextField(zone, { zone = it }, label = { Text("Timezone, e.g. Asia/Kolkata") })
+                val valid = (start.isEmpty() && end.isEmpty()) || ((start.toIntOrNull() ?: -1) in 0..23 && (end.toIntOrNull() ?: -1) in 0..23 && start.toIntOrNull() != end.toIntOrNull())
+                Button(enabled = !state.saving && valid, onClick = { viewModel.saveNotificationPreferences(edited.copy(quietStart = start.toIntOrNull(), quietEnd = end.toIntOrNull(), timezone = zone)) }) { Text("Save preferences") }
+            }
+        }
+    }
     Text("Notifications", style = MaterialTheme.typography.headlineMedium)
     if (state.notifications.isEmpty()) {
         Text("You’re all caught up.", modifier = Modifier.padding(top = 12.dp))

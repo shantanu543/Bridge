@@ -169,6 +169,9 @@ class OnboardingRepository @Inject constructor(
     }
     suspend fun blockMember(id: String) = authorized { api.blockMember(it, id) }
     suspend fun reportMember(id: String, reason: String, details: String?) = authorized { api.reportMember(it, id, MemberReportDto(reason, details)) }
+    suspend fun notificationPreferences() = authorized(api::notificationPreferences)
+    suspend fun saveNotificationPreferences(body: com.bridge.core.network.NotificationPreferencesDto) = authorized { api.saveNotificationPreferences(it, body) }
+    suspend fun registerPushDevice(token: String) = authorized { api.registerPushDevice(it, com.bridge.core.network.PushDeviceDto(token)) }
     suspend fun loadNotifications(): List<NotificationDto> = authorized(api::notifications)
     suspend fun markNotificationRead(id: String) = authorized { api.markNotificationRead(it, id) }
 

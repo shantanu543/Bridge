@@ -13,6 +13,7 @@ from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.community import router as community_router
 from app.api.moderation import router as moderation_router
+from app.api.notification_settings import router as notification_settings_router
 from app.api.onboarding import router as onboarding_router
 from app.api.passport import router as passport_router
 from app.api.privacy import router as privacy_router
@@ -44,6 +45,7 @@ app = FastAPI(
 )
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(chat_router, prefix=settings.api_prefix)
+app.include_router(notification_settings_router, prefix=settings.api_prefix)
 app.include_router(onboarding_router, prefix=settings.api_prefix)
 app.include_router(passport_router, prefix=settings.api_prefix)
 app.include_router(privacy_router, prefix=settings.api_prefix)

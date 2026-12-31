@@ -392,6 +392,19 @@ data class ReferralMutationDto(val id: String, val status: String, val remaining
 data class MemberReportDto(val reason: String, val details: String? = null)
 
 @Serializable
+data class NotificationPreferencesDto(
+    @SerialName("push_enabled") val pushEnabled: Boolean = true,
+    val messages: Boolean = true, val connections: Boolean = true,
+    val groups: Boolean = true, val referrals: Boolean = true,
+    @SerialName("quiet_start") val quietStart: Int? = null,
+    @SerialName("quiet_end") val quietEnd: Int? = null,
+    val timezone: String = "UTC",
+)
+
+@Serializable
+data class PushDeviceDto(val token: String)
+
+@Serializable
 data class NotificationDto(
     val id: String, val kind: String, val title: String, val body: String,
     @SerialName("read_at") val readAt: String? = null,
@@ -608,6 +621,15 @@ interface BridgeAuthApi {
 
     @POST("api/v1/members/{user_id}/reports")
     suspend fun reportMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("user_id") userId: String, @Body report: MemberReportDto): Map<String, String>
+
+    @GET("api/v1/me/notification-preferences")
+    suspend fun notificationPreferences(@Header("Authorization") authorization: String): NotificationPreferencesDto
+
+    @PUT("api/v1/me/notification-preferences")
+    suspend fun saveNotificationPreferences(@Header("Authorization") authorization: String, @Body body: NotificationPreferencesDto): NotificationPreferencesDto
+
+    @PUT("api/v1/me/push-device")
+    suspend fun registerPushDevice(@Header("Authorization") authorization: String, @Body body: PushDeviceDto): Map<String, String>
 
     @GET("api/v1/notifications")
     suspend fun notifications(@Header("Authorization") authorization: String): List<NotificationDto>

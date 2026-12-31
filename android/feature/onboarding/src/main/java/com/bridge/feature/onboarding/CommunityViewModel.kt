@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 
 data class CommunityState(
+    val notificationPreferences: com.bridge.core.network.NotificationPreferencesDto? = null,
     val liveConnected: Boolean = false,
     val chatSending: Boolean = false,
     val loading: Boolean = false,
@@ -141,6 +142,29 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
 
     fun refreshConnections() = loadConnections()
 
+    fun enablePushNotifications() {
+        runCatching {
+            val messaging = com.google.firebase.messaging.FirebaseMessaging.getInstance()
+            messaging.isAutoInitEnabled = true
+            messaging.token.addOnSuccessListener { token ->
+                viewModelScope.launch {
+                    runCatching { repository.registerPushDevice(token) }
+                        .onSuccess { mutableState.value = mutableState.value.copy(notice = "Device registered for notifications.", error = null) }
+                        .onFailure { mutableState.value = mutableState.value.copy(error = "Could not register notifications. Try again.") }
+                }
+            }.addOnFailureListener { mutableState.value = mutableState.value.copy(error = "Firebase registration unavailable. Try again.") }
+        }.onFailure { mutableState.value = mutableState.value.copy(error = "Firebase is not configured for this build.") }
+    }
+    fun loadNotificationPreferences() {
+        viewModelScope.launch {
+            runCatching { repository.notificationPreferences() }.onSuccess {
+                mutableState.value = mutableState.value.copy(notificationPreferences = it)
+            }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun saveNotificationPreferences(value: com.bridge.core.network.NotificationPreferencesDto) = mutate("Notification preferences saved.") {
+        repository.saveNotificationPreferences(value) to { s, v -> s.copy(notificationPreferences = v) }
+    }
     fun loadNotifications() {
         viewModelScope.launch { runCatching { repository.loadNotifications() }.onSuccess { mutableState.value = mutableState.value.copy(notifications = it, error = null) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message ?: "Could not load notifications.") } }
     }

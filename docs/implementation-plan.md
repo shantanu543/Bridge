@@ -108,3 +108,17 @@ support covers PNG, JPEG and PDF up to 2 MiB. PostgreSQL tests exercise live upd
 reconnect snapshots, read state, file access and send throttling. Production file
 scanning, object storage and retention remain open. Live changes are detected by a
 one-second database check and currently apply to direct conversations.
+
+## Notification controls and FCM foundation
+
+Implemented category preferences, timezone-aware quiet hours, session-bound device
+registration and durable per-device delivery records with retry and invalid-token handling.
+Android includes permission UI, WorkManager processing, generic lock-screen text and
+notification-inbox navigation. PostgreSQL tests use a fake FCM transport. Real FCM delivery
+remains unverified until local Google authorization and a device registration succeed.
+Terms/Privacy documents and GitHub OAuth application are not yet supplied.
+
+Live FCM delivery was verified on the Android emulator with a synthetic demo event.
+The device registered successfully, the outbox recorded SENT and Android displayed
+an alert with generic text. Local ADC is configured. Fourteen backend tests and
+Android build/lint checks pass for this iteration.

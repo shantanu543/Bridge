@@ -345,3 +345,102 @@ def test_demo_account_can_authenticate_before_live_connection(journey):
     response = client.get("/api/v1/auth/me", headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["email"] is None
+
+
+def test_notification_preferences_validate_and_remain_private(journey):
+    client, members = journey
+    owner, guest, _ = members
+    path = "/api/v1/me/notification-preferences"
+    assert client.get(path, headers=owner[1]).json()["push_enabled"]
+    value = {
+        "push_enabled": False,
+        "messages": False,
+        "quiet_start": 22,
+        "quiet_end": 7,
+        "timezone": "Asia/Kolkata",
+    }
+    assert client.put(path, headers=owner[1], json=value).status_code == 200
+    assert not client.get(path, headers=owner[1]).json()["messages"]
+    assert client.get(path, headers=guest[1]).json()["messages"]
+    assert client.put(path, headers=owner[1], json={"quiet_start": 22}).status_code == 422
+    assert client.put(path, headers=owner[1], json={"timezone": "Invalid/Zone"}).status_code == 422
+
+
+def test_push_delivery_session_preferences_and_invalid_tokens(journey, monkeypatch):
+    import asyncio
+
+    from app.models import BridgeNotification, PushDelivery, PushDevice
+    from app.services import push_worker
+    from sqlalchemy import select
+
+    client, members = journey
+    owner = members[0]
+    token = "synthetic-device-token-for-tests"
+    assert (
+        client.put("/api/v1/me/push-device", headers=owner[1], json={"token": token}).status_code
+        == 200
+    )
+    monkeypatch.setenv("PUSH_ENABLED", "true")
+    monkeypatch.setenv("FCM_PROJECT_ID", "synthetic-project")
+    get_settings.cache_clear()
+    engine = create_engine(
+        os.environ["BRIDGE_INTEGRATION_DATABASE_URL"].replace("+asyncpg", "+psycopg")
+    )
+    with Session(engine) as session:
+        session.add(
+            BridgeNotification(
+                user_id=owner[0],
+                kind="DIRECT_MESSAGE",
+                title="Test",
+                body="Synthetic event",
+                payload={},
+            )
+        )
+        session.commit()
+    calls = []
+    monkeypatch.setattr(push_worker, "send_fcm", lambda *args: calls.append(args) or 200)
+    assert asyncio.run(push_worker.process_one())
+    assert len(calls) == 1
+    assert not asyncio.run(push_worker.process_one())
+    client.put(
+        "/api/v1/me/notification-preferences", headers=owner[1], json={"push_enabled": False}
+    )
+    with Session(engine) as session:
+        session.add(
+            BridgeNotification(
+                user_id=owner[0],
+                kind="DIRECT_MESSAGE",
+                title="Test",
+                body="Must be suppressed",
+                payload={},
+            )
+        )
+        session.commit()
+    assert asyncio.run(push_worker.process_one())
+    assert len(calls) == 1
+    with Session(engine) as session:
+        statuses = list(session.scalars(select(PushDelivery.status)))
+        assert sorted(statuses) == ["SENT", "SKIPPED"]
+    client.delete("/api/v1/me/push-device", headers=owner[1])
+    with Session(engine) as session:
+        assert not session.scalar(select(PushDevice.active))
+    engine.dispose()
+
+
+def test_quiet_hours_cross_midnight():
+    from app.models import NotificationPreference
+    from app.services.push_worker import allowed
+
+    preference = NotificationPreference(
+        push_enabled=True,
+        messages=True,
+        connections=True,
+        groups=True,
+        referrals=True,
+        quiet_start=22,
+        quiet_end=7,
+        timezone="UTC",
+    )
+    assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 23, tzinfo=UTC)) == "DEFER"
+    assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 6, tzinfo=UTC)) == "DEFER"
+    assert allowed(preference, "DIRECT_MESSAGE", datetime(2026, 12, 31, 7, tzinfo=UTC)) == "SEND"
