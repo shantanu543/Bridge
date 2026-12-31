@@ -39,7 +39,12 @@ jobs:
       - run: ruff format --check backend
       - run: mypy backend/app
       - run: alembic upgrade head
+      - run: createdb -h localhost -U bridge bridge_integration_test
+        env:
+          PGPASSWORD: bridge_local
       - run: pytest
+        env:
+          BRIDGE_INTEGRATION_DATABASE_URL: postgresql+asyncpg://bridge:bridge_local@localhost:5432/bridge_integration_test
 
   android:
     runs-on: ubuntu-latest

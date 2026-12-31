@@ -1123,7 +1123,7 @@ async def decide_referral(
     member: AuthenticatedMember = Depends(get_authenticated_member),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    row = await session.get(ReferralRequest, request_id)
+    row = await session.get(ReferralRequest, request_id, with_for_update=True)
     if row is None or row.recipient_id != member.user.id or row.status != "SENT":
         raise HTTPException(
             404,

@@ -89,3 +89,12 @@ records reviewer decisions. An authorized database operator can grant or revoke
 reviewer access using `PYTHONPATH=backend python -m app.services.grant_reviewer USER_UUID`
 with the optional `--revoke` flag. Reviewer UI, escalation handling and moderation
 policy remain open.
+
+## Integration verification on 2026-12-31
+
+Google sign-in was verified on the emulator with a live Bridge session. PostgreSQL
+integration tests now cover private Pod access, invitations, resources, archiving,
+connections-only discovery, referral opt-out, duplicate prevention, quota retention
+after decline, and owner-only single-use profile exports. Discover now enforces
+connections-only visibility. Referral decisions lock their row to serialize responses.
+Tests run on a separate disposable database and leave development accounts unchanged.

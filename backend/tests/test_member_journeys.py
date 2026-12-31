@@ -1,0 +1,191 @@
+"""PostgreSQL journeys run only against an explicitly supplied disposable database."""
+
+import os
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from app.core.config import get_settings
+from app.core.tokens import sha256_hex
+from app.main import app
+from app.models import Base, BridgeUser, ConnectionRequest, Profile, UserSession
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+
+@pytest.fixture
+def journey(monkeypatch):
+    url = os.environ.get("BRIDGE_INTEGRATION_DATABASE_URL")
+    if not url:
+        pytest.skip("Set BRIDGE_INTEGRATION_DATABASE_URL to a disposable PostgreSQL database")
+    monkeypatch.setenv("DATABASE_URL", url)
+    get_settings.cache_clear()
+    if not url.rsplit("/", 1)[-1].endswith("_test"):
+        pytest.fail("Integration database name must end in _test")
+    engine = create_engine(url.replace("+asyncpg", "+psycopg"))
+    Base.metadata.create_all(engine)
+    members = []
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        for index in range(3):
+            user = BridgeUser(
+                id=uuid4(), email=f"journey-{uuid4()}@example.invalid", account_status="active"
+            )
+            session.add(user)
+            session.flush()
+            token = str(uuid4())
+            session.add(
+                UserSession(
+                    id=uuid4(),
+                    family_id=uuid4(),
+                    user_id=user.id,
+                    access_token_hash=sha256_hex(token),
+                    refresh_token_hash=sha256_hex(str(uuid4())),
+                    access_expires_at=now + timedelta(hours=1),
+                    refresh_expires_at=now + timedelta(days=1),
+                )
+            )
+            session.add(
+                Profile(
+                    user_id=user.id,
+                    full_name=f"Synthetic member {index}",
+                    headline="Integration test",
+                    visibility="members",
+                    confirmed_at=now,
+                )
+            )
+            members.append((str(user.id), {"Authorization": "Bearer " + token}))
+        session.add(
+            ConnectionRequest(
+                id=uuid4(),
+                requester_id=members[0][0],
+                recipient_id=members[1][0],
+                status="ACCEPTED",
+            )
+        )
+        session.commit()
+    with TestClient(app) as client:
+        yield client, members
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+    get_settings.cache_clear()
+
+
+def test_private_pod_invitation_resources_and_archive(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    response = client.post(
+        "/api/v1/pods",
+        headers=owner[1],
+        json={"name": "Synthetic Pod", "goal": "Exercise private member journeys"},
+    )
+    assert response.status_code == 201, response.text
+    pod = response.json()["id"]
+    assert client.get(f"/api/v1/pods/{pod}/messages", headers=outsider[1]).status_code == 403
+    invitation = client.post(f"/api/v1/pods/{pod}/invitations/{guest[0]}", headers=owner[1])
+    assert invitation.status_code == 201, invitation.text
+    invite = invitation.json()["id"]
+    assert (
+        client.post(
+            f"/api/v1/pod-invitations/{invite}/decision",
+            headers=outsider[1],
+            json={"decision": "ACCEPTED"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/pod-invitations/{invite}/decision",
+            headers=guest[1],
+            json={"decision": "ACCEPTED"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/pods/{pod}/resources",
+            headers=guest[1],
+            json={"title": "Example", "url": "https://example.com"},
+        ).status_code
+        == 201
+    )
+    assert client.post(f"/api/v1/pods/{pod}/archive", headers=guest[1]).status_code == 403
+    assert client.post(f"/api/v1/pods/{pod}/archive", headers=owner[1]).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/pods/{pod}/messages",
+            headers=guest[1],
+            json={"body": "Must fail after archive"},
+        ).status_code
+        == 409
+    )
+
+
+def test_connections_visibility_is_private_to_connections(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    response = client.put(
+        "/api/v1/me/profile",
+        headers=owner[1],
+        json={
+            "full_name": "Synthetic private member",
+            "headline": "Test profile",
+            "visibility": "connections",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert client.post("/api/v1/me/profile/confirm", headers=owner[1]).status_code == 200
+    visible = client.get("/api/v1/discover", headers=guest[1]).json()
+    hidden = client.get("/api/v1/discover", headers=outsider[1]).json()
+    assert owner[0] in [row["user_id"] for row in visible]
+    assert owner[0] not in [row["user_id"] for row in hidden]
+
+
+def test_referral_preferences_and_duplicate_quota(journey):
+    client, members = journey
+    owner, guest, _ = members
+    assert (
+        client.put(
+            "/api/v1/referrals/preferences", headers=guest[1], json={"accepts_requests": False}
+        ).status_code
+        == 200
+    )
+    request = {
+        "recipient_id": guest[0],
+        "company": "Synthetic company",
+        "role": "Test role",
+        "message": "Synthetic referral request for integration testing.",
+    }
+    assert client.post("/api/v1/referrals", headers=owner[1], json=request).status_code == 409
+    assert client.get("/api/v1/referrals/quota", headers=owner[1]).json()["used"] == 0
+    client.put("/api/v1/referrals/preferences", headers=guest[1], json={"accepts_requests": True})
+    sent = client.post("/api/v1/referrals", headers=owner[1], json=request)
+    assert sent.status_code == 201, sent.text
+    assert client.post("/api/v1/referrals", headers=owner[1], json=request).status_code == 409
+    assert client.get("/api/v1/referrals/quota", headers=owner[1]).json()["used"] == 1
+    path = "/api/v1/referrals/" + sent.json()["id"] + "/decision"
+    assert client.post(path, headers=guest[1], json={"decision": "DECLINED"}).status_code == 200
+    assert client.post(path, headers=guest[1], json={"decision": "ACCEPTED"}).status_code == 404
+    assert client.get("/api/v1/referrals/quota", headers=owner[1]).json()["used"] == 1
+
+
+def test_export_owner_only_and_single_use_download(journey):
+    import asyncio
+
+    from app.services.export_worker import process_one
+
+    client, members = journey
+    owner, _, outsider = members
+    requested = client.post("/api/v1/me/exports", headers=owner[1])
+    assert requested.status_code == 202, requested.text
+    export = requested.json()["id"]
+    assert asyncio.run(process_one())
+    path = "/api/v1/me/exports/" + export
+    assert client.post(path + "/download-token", headers=outsider[1]).status_code == 404
+    token = client.post(path + "/download-token", headers=owner[1]).json()
+    response = client.post(path + "/download", headers=owner[1], json=token)
+    assert response.status_code == 200, response.text
+    assert response.json()["profile"]["full_name"] == "Synthetic member 0"
+    assert "password" not in response.json()
+    assert client.post(path + "/download", headers=owner[1], json=token).status_code == 404

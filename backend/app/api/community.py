@@ -147,7 +147,27 @@ async def discover(
         .join(BridgeUser, BridgeUser.id == Profile.user_id)
         .where(
             Profile.confirmed_at.is_not(None),
-            Profile.visibility.in_(["members", "connections"]),
+            or_(
+                Profile.visibility == "members",
+                and_(
+                    Profile.visibility == "connections",
+                    select(ConnectionRequest.id)
+                    .where(
+                        ConnectionRequest.status == "ACCEPTED",
+                        or_(
+                            and_(
+                                ConnectionRequest.requester_id == member.user.id,
+                                ConnectionRequest.recipient_id == Profile.user_id,
+                            ),
+                            and_(
+                                ConnectionRequest.recipient_id == member.user.id,
+                                ConnectionRequest.requester_id == Profile.user_id,
+                            ),
+                        ),
+                    )
+                    .exists(),
+                ),
+            ),
             BridgeUser.account_status == "active",
         )
     )
@@ -282,7 +302,27 @@ async def request_connection(
         select(Profile).where(
             Profile.user_id == body.recipient_id,
             Profile.confirmed_at.is_not(None),
-            Profile.visibility.in_(["members", "connections"]),
+            or_(
+                Profile.visibility == "members",
+                and_(
+                    Profile.visibility == "connections",
+                    select(ConnectionRequest.id)
+                    .where(
+                        ConnectionRequest.status == "ACCEPTED",
+                        or_(
+                            and_(
+                                ConnectionRequest.requester_id == member.user.id,
+                                ConnectionRequest.recipient_id == Profile.user_id,
+                            ),
+                            and_(
+                                ConnectionRequest.recipient_id == member.user.id,
+                                ConnectionRequest.requester_id == Profile.user_id,
+                            ),
+                        ),
+                    )
+                    .exists(),
+                ),
+            ),
         )
     )
     if blocked or recipient is None:
