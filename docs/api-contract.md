@@ -200,3 +200,37 @@ audit record. The current queue contains up to 100 OPEN reports.
 Development demo refresh preserves local_demo/onboarding_complete only for the
 reserved synthetic demo member when the dev bypass is enabled. This does not bypass
 normal onboarding for other members or enable the dev endpoint in other environments.
+
+
+## Active-report deduplication, history and attachment evidence
+
+Both POST /reports and POST /members/{id}/reports now return 201 for a new report or
+200 with the same id/status for that reporter's existing OPEN/ESCALATED report of the
+same source. Reasons/details are preserved on a duplicate. Profile source IDs are the
+reported member IDs. Different reporters remain independent. A resolved report allows
+a new report while preserving prior evidence/history. Retries count toward rate limits.
+
+GET /moderation/reports/page requires reviewer access. Query parameters:
+- view: OPEN (default), ESCALATED, HISTORY (DISMISSED/SUSPENDED/DUPLICATE), or ALL.
+- limit: 1–50, default 20.
+- cursor: opaque next_cursor from the preceding page, scoped to that view.
+
+Response: {items: [...], next_cursor: string|null}. Ordering is descending created_at
+then UUID, with a strict keyset boundary. Malformed or cross-view cursors return 422.
+Each item includes status, can_review, evidence, optional attachment metadata and a
+decisions list containing outcome/note/reviewer_id/created_at. Queue responses use
+Cache-Control: no-store. Newer records require refreshing the first page. The legacy
+GET /moderation/reports still returns an OPEN list capped at 100.
+
+POST /moderation/reports/{id}/decision also accepts escalated reports for dismissal
+or suspension. Repeating ESCALATED on an escalated report returns 409; resolved reports
+still reject further decisions. All decisions remain in history.
+
+GET /moderation/reports/{id}/attachment serves only that report's private snapshot.
+It requires a current reviewer grant and rejects the reporter/reported member (403).
+Absent reports/snapshots return 404. Success returns stored PNG/JPEG/PDF bytes with
+Cache-Control: no-store, X-Content-Type-Options: nosniff and Content-Disposition:
+attachment, and inserts ReportEvidenceAccess. The endpoint accepts no attachment ID,
+so reviewers cannot use it to browse unrelated uploads. Snapshots persist if the
+original chat attachment disappears; historical reports retain the same gated access.
+The Android client renders the response internally after an explicit tap.

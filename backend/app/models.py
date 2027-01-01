@@ -8,12 +8,14 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
@@ -588,6 +590,17 @@ class ReferralRequest(Base):
 
 class MemberReport(Base):
     __tablename__ = "member_reports"
+    __table_args__ = (
+        Index("ix_reports_queue", "status", "created_at", "id"),
+        Index(
+            "uq_active_content_report",
+            "reporter_id",
+            "source_type",
+            "source_id",
+            unique=True,
+            postgresql_where=text("status IN ('OPEN', 'ESCALATED') AND source_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     reporter_id: Mapped[UUID] = mapped_column(
@@ -915,6 +928,36 @@ class CohortModerationAction(Base):
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     target_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), nullable=False)
     reason: Mapped[str] = mapped_column(String(2000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ReportAttachmentEvidence(Base):
+    __tablename__ = "report_attachment_evidence"
+    report_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("member_reports.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class ReportEvidenceAccess(Base):
+    __tablename__ = "report_evidence_access"
+    id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
+    report_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("member_reports.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    reviewer_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

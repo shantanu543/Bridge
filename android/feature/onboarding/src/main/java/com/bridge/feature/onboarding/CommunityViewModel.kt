@@ -65,6 +65,11 @@ data class CommunityState(
     val notifications: List<NotificationDto> = emptyList(),
     val reportTarget: Pair<String, String>? = null,
     val reviewer: Boolean = false,
+    val reviewView: String = "OPEN",
+    val reviewCursor: String? = null,
+    val reviewLoading: Boolean = false,
+    val evidenceLoading: Boolean = false,
+    val evidencePreview: Pair<com.bridge.core.network.ReviewAttachmentDto, ByteArray>? = null,
     val reviewReports: List<com.bridge.core.network.ReviewReportDto> = emptyList(),
     val notice: String? = null,
 )
@@ -290,19 +295,35 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         repository.reportContent(type, id, reason, details)
         true to { s, _ -> s.copy(reportTarget = null) }
     }
-    fun loadReviewReports() {
+    fun loadReviewReports(view: String = mutableState.value.reviewView, more: Boolean = false) {
+        if (mutableState.value.reviewLoading || mutableState.value.saving) return
+        val cursor = if (more) mutableState.value.reviewCursor ?: return else null
+        mutableState.value = mutableState.value.copy(reviewLoading = true, reviewView = view, error = null,
+            reviewReports = if (more) mutableState.value.reviewReports else emptyList(), reviewCursor = if (more) cursor else null)
         viewModelScope.launch {
-            runCatching { repository.reviewReports() }
-                .onSuccess { mutableState.value = mutableState.value.copy(reviewReports = it, error = null) }
-                .onFailure { mutableState.value = mutableState.value.copy(reviewReports = emptyList(), error = it.message) }
+            runCatching { repository.reviewReports(view, cursor) }
+                .onSuccess { page -> mutableState.value = mutableState.value.copy(reviewLoading = false,
+                    reviewReports = ((if (more) mutableState.value.reviewReports else emptyList()) + page.items).distinctBy { it.id }, reviewCursor = page.nextCursor) }
+                .onFailure { mutableState.value = mutableState.value.copy(reviewLoading = false, error = it.message) }
         }
     }
     fun reviewDecision(id: String, outcome: String, note: String, onSaved: () -> Unit) = mutate("Review decision recorded.") {
         repository.reviewDecision(id, outcome, note)
-        val reports = repository.reviewReports()
         onSaved()
-        reports to { s, v -> s.copy(reviewReports = v) }
+        val page = repository.reviewReports(mutableState.value.reviewView)
+        page to { s, v -> s.copy(reviewReports = v.items, reviewCursor = v.nextCursor) }
     }
+    fun openReviewEvidence(report: com.bridge.core.network.ReviewReportDto) {
+        val attachment = report.attachment ?: return
+        if (mutableState.value.evidenceLoading) return
+        mutableState.value = mutableState.value.copy(evidenceLoading = true, error = null)
+        viewModelScope.launch {
+            runCatching { repository.reviewAttachment(report.id) }
+                .onSuccess { bytes -> mutableState.value = mutableState.value.copy(evidenceLoading = false, evidencePreview = attachment to bytes) }
+                .onFailure { mutableState.value = mutableState.value.copy(evidenceLoading = false, evidencePreview = null, error = it.message) }
+        }
+    }
+    fun closeReviewEvidence() { mutableState.value = mutableState.value.copy(evidencePreview = null) }
     fun moderateCohortComment(cohort: CohortDto, comment: String, action: String, reason: String) = mutate("Comment moderation saved.") {
         repository.moderateCohortComment(cohort.id, comment, action, reason)
         refreshCohort(cohort.id)

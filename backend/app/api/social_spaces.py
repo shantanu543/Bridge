@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.db import get_session
 from app.models import (
     BridgeNotification,
     BridgeUser,
+    ChatAttachment,
     Cohort,
     CohortComment,
     CohortMembership,
@@ -24,7 +25,6 @@ from app.models import (
     DirectConversation,
     DirectMessage,
     MemberBlock,
-    MemberReport,
     Pod,
     PodInvitation,
     PodMembership,
@@ -35,6 +35,7 @@ from app.models import (
     ReferralRequest,
 )
 from app.services.content_safety import blocked_users
+from app.services.reporting import submit_report
 
 router = APIRouter(tags=["Community", "Chat", "Pods", "Referrals", "Safety"])
 
@@ -1032,6 +1033,7 @@ async def decide_referral(
 async def report_member(
     user_id: UUID,
     body: ReportCreate,
+    response: Response,
     member: AuthenticatedMember = Depends(get_authenticated_member),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -1039,15 +1041,13 @@ async def report_member(
         raise HTTPException(
             404, detail={"code": "member_unavailable", "message": "Member not found."}
         )
-    row = MemberReport(
-        id=uuid4(),
-        reporter_id=member.user.id,
-        reported_id=user_id,
-        reason=body.reason,
-        details=body.details,
+    from app.api.chat import throttle
+
+    await throttle(session, member.user.id, "content_report", 5)
+    row, created = await submit_report(
+        session, member.user.id, user_id, "PROFILE", user_id, body.reason, body.details
     )
-    session.add(row)
-    await session.commit()
+    response.status_code = 201 if created else 200
     return {"id": row.id, "status": row.status, "message": "Your report has been sent for review."}
 
 
@@ -1061,6 +1061,7 @@ class ContentReport(ReportCreate):
 @router.post("/reports", status_code=201)
 async def report_content(
     body: ContentReport,
+    response: Response,
     member: AuthenticatedMember = Depends(get_authenticated_member),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -1074,6 +1075,7 @@ async def report_content(
         "DIRECT_MESSAGE": DirectMessage,
         "REFERRAL": ReferralRequest,
     }
+    attachment = None
     row = await session.get(models[body.source_type], body.source_id)
     if row is None:
         raise HTTPException(404, detail="Content unavailable")
@@ -1096,6 +1098,7 @@ async def report_content(
         evidence = {"body": row.body, "conversation_id": str(row.conversation_id)}
         if row.attachment_id:
             evidence["attachment_id"] = str(row.attachment_id)
+            attachment = await session.get(ChatAttachment, row.attachment_id)
     elif isinstance(row, ReferralRequest):
         if member.user.id not in (row.requester_id, row.recipient_id):
             raise HTTPException(404, detail="Content unavailable")
@@ -1117,15 +1120,16 @@ async def report_content(
     if author == member.user.id:
         raise HTTPException(422, detail="You cannot report your own content")
     await throttle(session, member.user.id, "content_report", 5)
-    report = MemberReport(
-        reporter_id=member.user.id,
-        reported_id=author,
-        source_type=body.source_type,
-        source_id=body.source_id,
-        evidence=evidence,
-        reason=body.reason,
-        details=body.details,
+    report, created = await submit_report(
+        session,
+        member.user.id,
+        author,
+        body.source_type,
+        body.source_id,
+        body.reason,
+        body.details,
+        evidence,
+        attachment,
     )
-    session.add(report)
-    await session.commit()
+    response.status_code = 201 if created else 200
     return {"id": report.id, "status": report.status}

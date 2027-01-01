@@ -337,7 +337,18 @@ data class ReviewerAccessDto(val reviewer: Boolean)
 @Serializable
 data class ReviewReportDto(val id: String, @SerialName("source_type") val sourceType: String,
     val reason: String, val details: String? = null, val evidence: Map<String, String>? = null,
-    @SerialName("can_review") val canReview: Boolean = false)
+    @SerialName("can_review") val canReview: Boolean = false,
+    val status: String = "OPEN", val attachment: ReviewAttachmentDto? = null,
+    val decisions: List<ReviewAuditDto> = emptyList())
+
+@Serializable
+data class ReviewAttachmentDto(val name: String, @SerialName("content_type") val contentType: String)
+
+@Serializable
+data class ReviewAuditDto(val outcome: String, val note: String, @SerialName("created_at") val createdAt: String)
+
+@Serializable
+data class ReviewPageDto(val items: List<ReviewReportDto>, @SerialName("next_cursor") val nextCursor: String? = null)
 
 @Serializable
 data class ReviewDecisionDto(val outcome: String, val note: String)
@@ -603,8 +614,11 @@ interface BridgeAuthApi {
     @GET("api/v1/moderation/access")
     suspend fun reviewerAccess(@Header("Authorization") authorization: String): ReviewerAccessDto
 
-    @GET("api/v1/moderation/reports")
-    suspend fun reviewReports(@Header("Authorization") authorization: String): List<ReviewReportDto>
+    @GET("api/v1/moderation/reports/page")
+    suspend fun reviewReports(@Header("Authorization") authorization: String, @retrofit2.http.Query("view") view: String, @retrofit2.http.Query("cursor") cursor: String?): ReviewPageDto
+
+    @GET("api/v1/moderation/reports/{id}/attachment")
+    suspend fun reviewAttachment(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): okhttp3.ResponseBody
 
     @POST("api/v1/moderation/reports/{id}/decision")
     suspend fun reviewDecision(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body decision: ReviewDecisionDto): CohortStatusDto

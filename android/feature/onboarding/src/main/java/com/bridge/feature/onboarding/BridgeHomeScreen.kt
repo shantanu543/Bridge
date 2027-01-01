@@ -114,6 +114,7 @@ fun BridgeHomeScreen(
     }
     val state by viewModel.state.collectAsState()
     ContentReportDialog(state, viewModel)
+    ReviewEvidenceDialog(state, viewModel)
     val openNotifications = (androidx.compose.ui.platform.LocalContext.current as? Activity)?.intent?.getBooleanExtra("open_notifications", false) == true
     var selected by remember { mutableIntStateOf(if (openNotifications) 6 else 0) }
     LaunchedEffect(openNotifications) { if (openNotifications) viewModel.loadNotifications() }
@@ -1238,7 +1239,13 @@ private fun ContentReportDialog(state: CommunityState, viewModel: CommunityViewM
 private fun ColumnScope.ReviewerContent(state: CommunityState, viewModel: CommunityViewModel) {
     if (!state.reviewer) { Text("Reviewer access required."); return }
     FeatureHeader("Review reports", "Private evidence for authorized reviewers.")
-    TextButton(enabled = !state.saving, onClick = viewModel::loadReviewReports) { Text("Refresh reports") }
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        listOf("OPEN", "ESCALATED", "HISTORY").forEach { view ->
+            FilterChip(selected = state.reviewView == view, enabled = !state.reviewLoading && !state.saving, onClick = { viewModel.loadReviewReports(view) }, label = { Text(view.lowercase().replaceFirstChar { it.uppercase() }) })
+        }
+    }
+    TextButton(enabled = !state.saving && !state.reviewLoading, onClick = { viewModel.loadReviewReports() }) { Text("Refresh reports") }
+    if (state.reviewLoading || state.evidenceLoading) CircularProgressIndicator()
     var selected by remember { mutableStateOf<com.bridge.core.network.ReviewReportDto?>(null) }
     var outcome by rememberSaveable { mutableStateOf("DISMISSED") }
     var note by rememberSaveable { mutableStateOf("") }
@@ -1246,7 +1253,7 @@ private fun ColumnScope.ReviewerContent(state: CommunityState, viewModel: Commun
         AlertDialog(onDismissRequest = { if (!state.saving) selected = null }, title = { Text("Confirm review decision") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Report: " + report.reason + " · " + report.sourceType)
-                listOf("DISMISSED", "ESCALATED", "SUSPENDED").forEach { value ->
+                listOf("DISMISSED", "ESCALATED", "SUSPENDED").filter { it != "ESCALATED" || report.status != "ESCALATED" }.forEach { value ->
                     FilterChip(selected = outcome == value, enabled = !state.saving, onClick = { outcome = value }, label = { Text(value.lowercase().replaceFirstChar { it.uppercase() }) })
                 }
                 if (outcome == "SUSPENDED") Text("This suspends the reported member's account.")
@@ -1260,12 +1267,19 @@ private fun ColumnScope.ReviewerContent(state: CommunityState, viewModel: Commun
         if (state.reviewReports.isEmpty()) item { Text("No reports loaded. Refresh to check the queue.") }
         items(state.reviewReports, key = { it.id }) { report ->
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text(report.sourceType + " · " + report.reason, style = MaterialTheme.typography.titleSmall)
+                Text(report.sourceType + " · " + report.reason + " · " + report.status, style = MaterialTheme.typography.titleSmall)
                 report.details?.let { Text(it) }
                 report.evidence?.forEach { (field, value) -> Text(field.replace('_', ' ') + ": " + value) }
-                if (report.canReview) TextButton(enabled = !state.saving, onClick = { selected = report; note = ""; outcome = "DISMISSED" }) { Text("Review decision") }
-                else Text("A different reviewer must decide this report.")
+                report.decisions.forEach { audit -> Text(audit.outcome + " · " + audit.createdAt + "\n" + audit.note) }
+                report.attachment?.let { attachment ->
+                    TextButton(enabled = !state.evidenceLoading, onClick = { viewModel.openReviewEvidence(report) }) { Text("Review attachment: " + attachment.name) }
+                }
+                if (report.canReview) TextButton(enabled = !state.saving && !state.reviewLoading, onClick = { selected = report; note = ""; outcome = "DISMISSED" }) { Text("Review decision") }
+                else if (report.status == "OPEN" || report.status == "ESCALATED") Text("A different reviewer must decide this report.")
             } }
+        }
+        if (state.reviewCursor != null) item {
+            TextButton(enabled = !state.reviewLoading && !state.saving, onClick = { viewModel.loadReviewReports(more = true) }) { Text("Load more reports") }
         }
     }
 }

@@ -176,8 +176,7 @@ Cohort/Pod notifications are suppressed between blocked members; existing notifi
 are not deleted. Group membership and administrative member rosters are retained.
 
 The next reporting iteration adds Android Pod controls, direct-message/referral reports
-and the restricted native reviewer console (documented below). Remaining: report
-deduplication and roster UX for blocked members. Existing member/profile reports remain
+and the restricted native reviewer console (documented below). Report deduplication is covered below. Roster UX for blocked members remains separate. Existing member/profile reports remain
 available. Production/legal/provider dependencies remain as documented earlier.
 See content-safety-test-results.md for verification details.
 
@@ -203,5 +202,32 @@ local demo account was removed after the emulator smoke test.
 
 Local demo session refresh now preserves onboarding/demo flags only while the local
 dev bypass is enabled. Normal users continue through normal consent/profile checks.
-See reporting-workflows-test-results.md. Remaining moderation improvements include
-report deduplication, paginated/history/escalation queues and attachment evidence review.
+See reporting-workflows-test-results.md. The deduplication, paginated/history/escalation queues and attachment evidence review
+iteration is documented below.
+
+
+## Moderation evidence and history — 2027-01-02
+
+Active OPEN/ESCALATED reports are deduplicated by reporter, source type and source ID,
+including legacy profile reports. Database uniqueness handles concurrent retries.
+Duplicates return the original ID with HTTP 200 and preserve the original details;
+new reports return 201. Resolved reports remain history and allow a later new report.
+All valid submission attempts still consume the shared rate limit.
+
+The native reviewer queue supports Open, Escalated and History filters, stable cursor
+pagination, load-more and decision notes/timestamps. Escalated reports can be resolved
+with a dismissal/suspension; repeated escalation is rejected. Legacy OPEN queue API
+remains compatible. Reviewer queue responses use Cache-Control: no-store.
+
+Reports of attached direct messages save a private binary snapshot. Authorized,
+non-conflicted reviewers can explicitly open it in-app, with PNG/JPEG image preview,
+PDF page navigation, bounded rendering, pinch zoom and reset. Each successful binary
+access is recorded. Reviewer revocation blocks subsequent requests. No external viewer
+is launched. PDF preview temporary files are private to the app and removed after
+rendering; preview bytes are cleared on close. Evidence follows its report's database
+lifecycle, including existing account/report cascade deletion behavior.
+
+Migration 20270102_0018 normalizes profile source IDs, preserves duplicate rows in
+DUPLICATE history, prefers an existing escalation as the active report, and backfills
+available authorized legacy direct-message attachments. Missing originals cannot be
+reconstructed. See moderation-evidence-test-results.md for checks and emulator coverage.

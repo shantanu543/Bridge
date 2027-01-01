@@ -920,7 +920,7 @@ def test_private_pod_reporting_blocks_and_report_rate_limit(journey):
         assert client.post("/api/v1/reports", headers=owner[1], json=report).status_code == 422
         assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 201
     for _ in range(3):
-        assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 201
+        assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 200
     assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 429
     assert (
         client.post("/api/v1/members/" + owner[0] + "/block", headers=guest[1]).status_code == 204
@@ -1100,3 +1100,237 @@ def test_reviewer_escalation_and_suspension_effects(journey, outcome):
         401 if outcome == "SUSPENDED" else 200
     )
     assert client.get("/api/v1/auth/me", headers=reporter[1]).status_code == 200
+
+
+def test_concurrent_report_deduplication_and_profile_compatibility(journey):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, members = journey
+    sender, reporter, reviewer = members
+    message = client.post(
+        "/api/v1/members/" + reporter[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic duplicate check"},
+    ).json()["id"]
+    body = {
+        "source_type": "DIRECT_MESSAGE",
+        "source_id": message,
+        "reason": "SPAM",
+        "details": "Original evidence",
+    }
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(
+            pool.map(
+                lambda _: client.post("/api/v1/reports", headers=reporter[1], json=body), range(4)
+            )
+        )
+    assert sorted(r.status_code for r in responses) == [200, 200, 200, 201]
+    assert len({r.json()["id"] for r in responses}) == 1
+    first = client.post(
+        "/api/v1/members/" + reporter[0] + "/reports", headers=sender[1], json={"reason": "SPAM"}
+    )
+    duplicate = client.post(
+        "/api/v1/members/" + reporter[0] + "/reports",
+        headers=sender[1],
+        json={"reason": "HARASSMENT"},
+    )
+    assert first.status_code == 201
+    assert duplicate.status_code == 200
+    assert first.json()["id"] == duplicate.json()["id"]
+
+    from uuid import UUID
+
+    from app.models import ModerationReviewer
+
+    async def grant():
+        async with client.app.state.session_factory() as session:
+            session.add(ModerationReviewer(user_id=UUID(reviewer[0])))
+            await session.commit()
+
+    client.portal.call(grant)
+    original = responses[0].json()["id"]
+    assert (
+        client.post(
+            "/api/v1/moderation/reports/" + original + "/decision",
+            headers=reviewer[1],
+            json={"outcome": "DISMISSED", "note": "Synthetic resolved report"},
+        ).status_code
+        == 200
+    )
+    renewed = client.post("/api/v1/reports", headers=reporter[1], json=body)
+    assert renewed.status_code == 201
+    assert renewed.json()["id"] != original
+
+
+def test_report_history_cursor_pages_and_escalation_resolution(journey):
+    from uuid import UUID
+
+    from app.models import MemberReport, ModerationReviewer
+
+    client, members = journey
+    sender, reporter, reviewer = members
+
+    async def seed():
+        async with client.app.state.session_factory() as session:
+            session.add(ModerationReviewer(user_id=UUID(reviewer[0])))
+            for _ in range(7):
+                session.add(
+                    MemberReport(
+                        reporter_id=UUID(reporter[0]),
+                        reported_id=UUID(sender[0]),
+                        source_type="DIRECT_MESSAGE",
+                        source_id=uuid4(),
+                        reason="SPAM",
+                        created_at=datetime(2027, 1, 1, tzinfo=UTC),
+                    )
+                )
+            await session.commit()
+
+    client.portal.call(seed)
+    path = "/api/v1/moderation/reports/page"
+    assert client.get(path, headers=reporter[1]).status_code == 403
+    assert client.get(path, headers=reviewer[1], params={"cursor": "invalid"}).status_code == 422
+    assert client.get(path, headers=reviewer[1], params={"limit": 51}).status_code == 422
+    ids, cursor = [], None
+    while True:
+        page = client.get(
+            path, headers=reviewer[1], params={"limit": 2, **({"cursor": cursor} if cursor else {})}
+        ).json()
+        ids.extend(row["id"] for row in page["items"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+        assert (
+            client.get(
+                path, headers=reviewer[1], params={"view": "HISTORY", "cursor": cursor}
+            ).status_code
+            == 422
+        )
+    assert len(ids) == len(set(ids)) == 7
+    assert ids == sorted(ids, reverse=True)
+    endpoint = "/api/v1/moderation/reports/" + ids[0] + "/decision"
+    assert (
+        client.post(
+            endpoint,
+            headers=reviewer[1],
+            json={"outcome": "ESCALATED", "note": "Needs a second review"},
+        ).status_code
+        == 200
+    )
+    escalated = client.get(path, headers=reviewer[1], params={"view": "ESCALATED"}).json()["items"]
+    assert [r["id"] for r in escalated] == [ids[0]]
+    assert (
+        client.post(
+            endpoint,
+            headers=reviewer[1],
+            json={"outcome": "ESCALATED", "note": "Repeated escalation"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            endpoint,
+            headers=reviewer[1],
+            json={"outcome": "DISMISSED", "note": "Escalation resolved"},
+        ).status_code
+        == 200
+    )
+    history = client.get(path, headers=reviewer[1], params={"view": "HISTORY"}).json()["items"]
+    assert history[0]["can_review"] is False
+    assert [d["outcome"] for d in history[0]["decisions"]] == ["ESCALATED", "DISMISSED"]
+    report_again = client.post(
+        "/api/v1/members/" + reporter[0] + "/reports", headers=sender[1], json={"reason": "SPAM"}
+    )
+    assert report_again.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "content,filename",
+    [
+        (b"%PDF-1.4\nSynthetic PDF evidence", "synthetic.pdf"),
+        (b"\x89PNG\r\n\x1a\nSynthetic PNG evidence", "synthetic.png"),
+    ],
+)
+def test_attachment_evidence_snapshot_access_and_audit(journey, content, filename):
+    from uuid import UUID
+
+    from app.models import ChatAttachment, ModerationReviewer, ReportEvidenceAccess
+    from sqlalchemy import select
+
+    client, members = journey
+    sender, reporter, reviewer = members
+    client.post(
+        "/api/v1/members/" + reporter[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic evidence setup"},
+    )
+    conversation = client.get("/api/v1/conversations", headers=sender[1]).json()[0]["id"]
+    upload = client.post(
+        "/api/v1/conversations/" + conversation + "/attachments",
+        headers={**sender[1], "Content-Type": "application/octet-stream"},
+        params={"name": filename},
+        content=content,
+    )
+    assert upload.status_code == 201, upload.text
+    message = client.post(
+        "/api/v1/members/" + reporter[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic attachment evidence", "attachment_id": upload.json()["id"]},
+    ).json()["id"]
+    body = {"source_type": "DIRECT_MESSAGE", "source_id": message, "reason": "SPAM"}
+    report = client.post("/api/v1/reports", headers=reporter[1], json=body).json()["id"]
+    endpoint = "/api/v1/moderation/reports/" + report + "/attachment"
+    assert client.get(endpoint, headers=reviewer[1]).status_code == 403
+
+    async def grant_and_remove_original():
+        async with client.app.state.session_factory() as session:
+            for user in (reporter, reviewer):
+                session.add(ModerationReviewer(user_id=UUID(user[0])))
+            original = await session.get(ChatAttachment, UUID(upload.json()["id"]))
+            await session.delete(original)
+            await session.commit()
+
+    client.portal.call(grant_and_remove_original)
+    assert client.get(endpoint, headers=reporter[1]).status_code == 403
+    evidence = client.get(endpoint, headers=reviewer[1])
+    assert evidence.status_code == 200, evidence.text
+    assert evidence.content == content
+    assert evidence.headers["cache-control"] == "no-store"
+    assert evidence.headers["x-content-type-options"] == "nosniff"
+    page_response = client.get("/api/v1/moderation/reports/page", headers=reviewer[1])
+    assert page_response.headers["cache-control"] == "no-store"
+    page = page_response.json()["items"][0]
+    assert page["attachment"]["name"] == filename
+
+    assert (
+        client.post(
+            "/api/v1/moderation/reports/" + report + "/decision",
+            headers=reviewer[1],
+            json={"outcome": "DISMISSED", "note": "Synthetic historical evidence check"},
+        ).status_code
+        == 200
+    )
+    assert client.get(endpoint, headers=reviewer[1]).content == content
+    assert (
+        client.get(
+            "/api/v1/moderation/reports/" + str(uuid4()) + "/attachment", headers=reviewer[1]
+        ).status_code
+        == 404
+    )
+
+    async def inspect_and_revoke():
+        async with client.app.state.session_factory() as session:
+            audit = list(
+                await session.scalars(
+                    select(ReportEvidenceAccess).where(
+                        ReportEvidenceAccess.report_id == UUID(report)
+                    )
+                )
+            )
+            assert len(audit) == 2
+            assert str(audit[0].reviewer_id) == reviewer[0]
+            await session.delete(await session.get(ModerationReviewer, UUID(reviewer[0])))
+            await session.commit()
+
+    client.portal.call(inspect_and_revoke)
+    assert client.get(endpoint, headers=reviewer[1]).status_code == 403
