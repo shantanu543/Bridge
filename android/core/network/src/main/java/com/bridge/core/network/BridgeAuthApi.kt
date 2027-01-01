@@ -304,10 +304,26 @@ data class ConnectionItemDto(
 data class ConnectionDecisionDto(val decision: String)
 
 @Serializable
-data class CohortDto(val id: String, val name: String, val topic: String, val description: String, val members: Int, val joined: Boolean)
+data class CohortDto(val id: String, val name: String, val topic: String, val description: String, val members: Int, val joined: Boolean,
+    val visibility: String = "PUBLIC", @SerialName("join_policy") val joinPolicy: String = "OPEN",
+    @SerialName("membership_status") val membershipStatus: String? = null,
+    val role: String? = null, @SerialName("is_owner") val isOwner: Boolean = false)
 
 @Serializable
-data class CohortCreateDto(val name: String, val topic: String, val description: String)
+data class CohortCreateDto(val name: String, val topic: String, val description: String,
+    val visibility: String = "PUBLIC", @SerialName("join_policy") val joinPolicy: String = "OPEN")
+
+@Serializable
+data class CohortMemberDto(@SerialName("user_id") val userId: String, val name: String, val role: String, @SerialName("is_owner") val isOwner: Boolean = false, @SerialName("is_self") val isSelf: Boolean = false)
+
+@Serializable
+data class CohortStatusDto(val status: String)
+
+@Serializable
+data class CohortActionDto(val action: String, val reason: String = "Membership administration")
+
+@Serializable
+data class CohortAuditDto(val id: String, val action: String, @SerialName("target_id") val targetId: String, val reason: String)
 
 @Serializable
 data class CohortPostCreateDto(val body: String)
@@ -555,7 +571,25 @@ interface BridgeAuthApi {
     suspend fun createCohort(@Header("Authorization") authorization: String, @Body request: CohortCreateDto): CohortDto
 
     @POST("api/v1/cohorts/{cohort_id}/join")
-    suspend fun joinCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("cohort_id") cohortId: String): Map<String, Boolean>
+    suspend fun joinCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("cohort_id") cohortId: String): CohortStatusDto
+
+    @POST("api/v1/cohorts/{id}/leave")
+    suspend fun leaveCohort(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): CohortStatusDto
+
+    @GET("api/v1/cohorts/{id}/members")
+    suspend fun cohortMembers(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): List<CohortMemberDto>
+
+    @GET("api/v1/cohorts/{id}/requests")
+    suspend fun cohortRequests(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): List<CohortMemberDto>
+
+    @POST("api/v1/cohorts/{id}/members/{user}")
+    suspend fun manageCohortMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("user") user: String, @Body action: CohortActionDto): CohortStatusDto
+
+    @POST("api/v1/cohorts/{id}/posts/{post}/moderate")
+    suspend fun moderateCohortPost(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("post") post: String, @Body action: CohortActionDto): CohortStatusDto
+
+    @GET("api/v1/cohorts/{id}/moderation")
+    suspend fun cohortAudit(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String): List<CohortAuditDto>
 
     @GET("api/v1/cohorts/{cohort_id}/posts")
     suspend fun cohortPosts(@Header("Authorization") authorization: String, @retrofit2.http.Path("cohort_id") cohortId: String): List<CohortPostDto>

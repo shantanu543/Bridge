@@ -454,6 +454,9 @@ class Cohort(Base):
     topic: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     visibility: Mapped[str] = mapped_column(String(16), nullable=False, default="PUBLIC")
+    join_policy: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="OPEN", server_default="OPEN"
+    )
     created_by: Mapped[UUID] = mapped_column(
         PostgresUUID(as_uuid=True),
         ForeignKey("bridge_users.id", ondelete="CASCADE"),
@@ -496,6 +499,7 @@ class CohortPost(Base):
         ForeignKey("bridge_users.id", ondelete="CASCADE"),
         nullable=False,
     )
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -889,3 +893,22 @@ class DiscoveryDismissal(Base):
         nullable=False,
     )
     __table_args__ = (UniqueConstraint("user_id", "member_id", name="uq_discovery_dismissal"),)
+
+
+class CohortModerationAction(Base):
+    __tablename__ = "cohort_moderation_actions"
+    id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
+    cohort_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True), ForeignKey("cohorts.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[UUID] = mapped_column(
+        PostgresUUID(as_uuid=True),
+        ForeignKey("bridge_users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[UUID] = mapped_column(PostgresUUID(as_uuid=True), nullable=False)
+    reason: Mapped[str] = mapped_column(String(2000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

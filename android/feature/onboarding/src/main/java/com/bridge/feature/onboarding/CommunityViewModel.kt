@@ -40,6 +40,9 @@ data class CommunityState(
     val intents: List<IntentDto> = emptyList(),
     val members: List<MemberCardDto> = emptyList(),
     val connections: List<ConnectionItemDto> = emptyList(),
+    val cohortMembers: List<com.bridge.core.network.CohortMemberDto> = emptyList(),
+    val cohortRequests: List<com.bridge.core.network.CohortMemberDto> = emptyList(),
+    val cohortAudit: List<com.bridge.core.network.CohortAuditDto> = emptyList(),
     val cohorts: List<CohortDto> = emptyList(),
     val selectedCohort: CohortDto? = null,
     val discussions: Map<String, CohortDiscussionDto> = emptyMap(),
@@ -229,15 +232,58 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         }
     }
 
-    fun createCohort(name: String, topic: String, description: String) = mutate("Cohort created.") { repository.createCohort(name, topic, description); repository.loadCohorts() to { s, v -> s.copy(cohorts = v) } }
-    fun joinCohort(cohort: CohortDto) = mutate("You joined ${cohort.name}.") { repository.joinCohort(cohort.id); repository.loadCohorts() to { s, v -> s.copy(cohorts = v) } }
-    fun selectCohort(cohort: CohortDto) {
-        mutableState.value = mutableState.value.copy(selectedCohort = cohort, cohortPosts = emptyList(), error = null)
-        viewModelScope.launch { runCatching { repository.loadCohortPosts(cohort.id) }.onSuccess { mutableState.value = mutableState.value.copy(cohortPosts = it) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
+    fun createCohort(name: String, topic: String, description: String, visibility: String = "PUBLIC", joinPolicy: String = "OPEN", onCreated: () -> Unit = {}) = mutate("Cohort created.") {
+        repository.createCohort(name, topic, description, visibility, joinPolicy) to { s, v ->
+            onCreated()
+            s.copy(cohorts = (s.cohorts + v).distinctBy { it.id })
+        }
     }
-    fun closeCohort() { mutableState.value = mutableState.value.copy(selectedCohort = null, cohortPosts = emptyList()) }
-    fun postToCohort(cohort: CohortDto, body: String) {
-        viewModelScope.launch { runCatching { repository.createCohortPost(cohort.id, body) }.onSuccess { selectCohort(cohort) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) } }
+    fun joinCohort(cohort: CohortDto) = mutate(if (cohort.joinPolicy == "APPROVAL" && cohort.membershipStatus != "INVITED") "Join request submitted." else "Membership updated.") {
+        repository.joinCohort(cohort.id)
+        repository.loadCohorts() to { s, v -> s.copy(cohorts = v) }
+    }
+    private suspend fun refreshCohort(id: String) {
+        val cohorts = repository.loadCohorts()
+        val current = cohorts.find { it.id == id && it.joined }
+        val posts = if (current != null) repository.loadCohortPosts(id) else emptyList()
+        val members = if (current != null) repository.cohortMembers(id) else emptyList()
+        val requests = if (current?.role == "MODERATOR") repository.cohortRequests(id) else emptyList()
+        val audit = if (current?.role == "MODERATOR") repository.cohortAudit(id) else emptyList()
+        mutableState.value = mutableState.value.copy(cohorts = cohorts)
+        if (mutableState.value.selectedCohort?.id == id) mutableState.value = mutableState.value.copy(
+            cohorts = cohorts, selectedCohort = current, cohortPosts = posts, cohortMembers = members,
+            cohortRequests = requests, cohortAudit = audit, discussions = emptyMap())
+    }
+    fun selectCohort(cohort: CohortDto) {
+        mutableState.value = mutableState.value.copy(selectedCohort = cohort, cohortPosts = emptyList(), cohortMembers = emptyList(), cohortRequests = emptyList(), cohortAudit = emptyList(), discussions = emptyMap(), error = null)
+        viewModelScope.launch {
+            runCatching { refreshCohort(cohort.id) }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+        }
+    }
+    fun closeCohort() { mutableState.value = mutableState.value.copy(selectedCohort = null, cohortPosts = emptyList(), cohortMembers = emptyList(), cohortRequests = emptyList(), cohortAudit = emptyList(), discussions = emptyMap()) }
+    fun postToCohort(cohort: CohortDto, body: String, onSent: () -> Unit = {}) {
+        if (mutableState.value.saving) return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(saving = true, error = null)
+            runCatching { repository.createCohortPost(cohort.id, body); refreshCohort(cohort.id) }
+                .onSuccess { onSent() }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
+            mutableState.value = mutableState.value.copy(saving = false)
+        }
+    }
+    fun leaveCohort(cohort: CohortDto) = mutate("Cohort membership ended.") {
+        repository.leaveCohort(cohort.id)
+        refreshCohort(cohort.id)
+        true to { s, _ -> s }
+    }
+    fun manageCohortMember(cohort: CohortDto, user: String, action: String) = mutate("Cohort membership updated.") {
+        repository.manageCohortMember(cohort.id, user, action)
+        refreshCohort(cohort.id)
+        true to { s, _ -> s }
+    }
+    fun moderateCohortPost(cohort: CohortDto, post: String, action: String, reason: String) = mutate("Moderation action saved.") {
+        repository.moderateCohortPost(cohort.id, post, action, reason)
+        refreshCohort(cohort.id)
+        true to { s, _ -> s }
     }
     fun loadDiscussion(id: String) {
         viewModelScope.launch {
@@ -246,9 +292,10 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
             }.onFailure { mutableState.value = mutableState.value.copy(error = it.message) }
         }
     }
-    fun commentOnPost(id: String, body: String) = mutate("Comment added.") {
+    fun commentOnPost(id: String, body: String, onSent: () -> Unit = {}) = mutate("Comment added.") {
         repository.commentOnCohort(id, body)
         val discussion = repository.cohortDiscussion(id)
+        onSent()
         discussion to { s, v -> s.copy(discussions = s.discussions + (id to v)) }
     }
     fun reactToPost(id: String, reacted: Boolean) = mutate("Reaction updated.") {

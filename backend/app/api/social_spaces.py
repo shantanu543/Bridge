@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
@@ -37,13 +37,8 @@ router = APIRouter(tags=["Community", "Chat", "Pods", "Referrals", "Safety"])
 
 
 class TextBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     body: str = Field(min_length=1, max_length=4000)
-
-
-class CohortCreate(BaseModel):
-    name: str = Field(min_length=3, max_length=120)
-    topic: str = Field(min_length=2, max_length=100)
-    description: str = Field(min_length=10, max_length=2000)
 
 
 class PodCreate(BaseModel):
@@ -115,107 +110,6 @@ def _pod_member_query(pod_id: UUID, user_id: UUID) -> Select[PodMembership]:
     )
 
 
-# Bridge Cohorts: public directory, explicit membership, member-only discussions.
-@router.get("/cohorts")
-async def list_cohorts(
-    q: str = Query(default="", max_length=100),
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> list[dict]:
-    query = select(Cohort).where(Cohort.visibility == "PUBLIC")
-    if q.strip():
-        match = f"%{q.strip()}%"
-        query = query.where(
-            or_(
-                Cohort.name.ilike(match), Cohort.topic.ilike(match), Cohort.description.ilike(match)
-            )
-        )
-    rows = list(await session.scalars(query.order_by(Cohort.name).limit(100)))
-    result = []
-    for row in rows:
-        membership = await session.scalar(
-            select(CohortMembership).where(
-                CohortMembership.cohort_id == row.id, CohortMembership.user_id == member.user.id
-            )
-        )
-        count = await session.scalar(
-            select(func.count())
-            .select_from(CohortMembership)
-            .where(CohortMembership.cohort_id == row.id, CohortMembership.status == "ACTIVE")
-        )
-        result.append(
-            {
-                "id": row.id,
-                "name": row.name,
-                "topic": row.topic,
-                "description": row.description,
-                "members": count or 0,
-                "joined": bool(membership and membership.status == "ACTIVE"),
-            }
-        )
-    return result
-
-
-@router.post("/cohorts", status_code=201)
-async def create_cohort(
-    body: CohortCreate,
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    row = Cohort(
-        id=uuid4(),
-        name=body.name.strip(),
-        topic=body.topic.strip(),
-        description=body.description.strip(),
-        visibility="PUBLIC",
-        created_by=member.user.id,
-    )
-    session.add(row)
-    await session.flush()
-    session.add(
-        CohortMembership(
-            id=uuid4(), cohort_id=row.id, user_id=member.user.id, role="MODERATOR", status="ACTIVE"
-        )
-    )
-    await session.commit()
-    return {
-        "id": row.id,
-        "name": row.name,
-        "topic": row.topic,
-        "description": row.description,
-        "members": 1,
-        "joined": True,
-    }
-
-
-@router.post("/cohorts/{cohort_id}/join")
-async def join_cohort(
-    cohort_id: UUID,
-    member: AuthenticatedMember = Depends(get_authenticated_member),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    cohort = await session.get(Cohort, cohort_id)
-    if cohort is None or cohort.visibility != "PUBLIC":
-        raise HTTPException(
-            404, detail={"code": "cohort_unavailable", "message": "Cohort not found."}
-        )
-    existing = await session.scalar(
-        select(CohortMembership).where(
-            CohortMembership.cohort_id == cohort_id, CohortMembership.user_id == member.user.id
-        )
-    )
-    if existing is None:
-        session.add(
-            CohortMembership(
-                id=uuid4(), cohort_id=cohort_id, user_id=member.user.id, status="ACTIVE"
-            )
-        )
-    elif existing.status != "ACTIVE":
-        existing.status = "ACTIVE"
-    await session.commit()
-    return {"cohort_id": str(cohort_id), "joined": True}
-
-
 @router.get("/cohorts/{cohort_id}/posts")
 async def cohort_posts(
     cohort_id: UUID,
@@ -241,7 +135,7 @@ async def cohort_posts(
     posts = list(
         await session.scalars(
             select(CohortPost)
-            .where(CohortPost.cohort_id == cohort_id)
+            .where(CohortPost.cohort_id == cohort_id, CohortPost.hidden_at.is_(None))
             .order_by(CohortPost.created_at.desc())
             .limit(100)
         )
@@ -259,6 +153,7 @@ async def create_cohort_post(
     member: AuthenticatedMember = Depends(get_authenticated_member),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    await session.get(Cohort, cohort_id, with_for_update=True)
     membership = await session.scalar(
         select(CohortMembership).where(
             CohortMembership.cohort_id == cohort_id,
@@ -308,6 +203,9 @@ async def create_cohort_post(
 
 async def _accessible_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> CohortPost:
     post = await session.get(CohortPost, post_id)
+    if post is not None:
+        await session.get(Cohort, post.cohort_id, with_for_update=True)
+        await session.refresh(post, attribute_names=["hidden_at"])
     membership = (
         None
         if post is None
@@ -319,7 +217,7 @@ async def _accessible_post(session: AsyncSession, post_id: UUID, user_id: UUID) 
             )
         )
     )
-    if post is None or membership is None:
+    if post is None or post.hidden_at is not None or membership is None:
         raise HTTPException(
             404, detail={"code": "post_unavailable", "message": "Discussion unavailable."}
         )

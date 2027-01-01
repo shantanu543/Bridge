@@ -117,10 +117,16 @@ class OnboardingRepository @Inject constructor(
     }
 
     suspend fun loadCohorts(): List<CohortDto> = authorized(api::cohorts)
-    suspend fun createCohort(name: String, topic: String, description: String) = authorized {
-        api.createCohort(it, CohortCreateDto(name, topic, description))
+    suspend fun createCohort(name: String, topic: String, description: String, visibility: String = "PUBLIC", joinPolicy: String = "OPEN") = authorized {
+        api.createCohort(it, CohortCreateDto(name, topic, description, visibility, joinPolicy))
     }
     suspend fun joinCohort(id: String) = authorized { api.joinCohort(it, id) }
+    suspend fun leaveCohort(id: String) = authorized { api.leaveCohort(it, id) }
+    suspend fun cohortMembers(id: String) = authorized { api.cohortMembers(it, id) }
+    suspend fun cohortRequests(id: String) = authorized { api.cohortRequests(it, id) }
+    suspend fun cohortAudit(id: String) = authorized { api.cohortAudit(it, id) }
+    suspend fun manageCohortMember(id: String, user: String, action: String) = authorized { api.manageCohortMember(it, id, user, com.bridge.core.network.CohortActionDto(action)) }
+    suspend fun moderateCohortPost(id: String, post: String, action: String, reason: String) = authorized { api.moderateCohortPost(it, id, post, com.bridge.core.network.CohortActionDto(action, reason)) }
     suspend fun loadCohortPosts(id: String): List<CohortPostDto> = authorized { api.cohortPosts(it, id) }
     suspend fun createCohortPost(id: String, body: String): CohortPostDto = authorized { api.createCohortPost(it, id, CohortPostCreateDto(body)) }
     suspend fun cohortDiscussion(id: String) = authorized { api.cohortDiscussion(it, id) }

@@ -134,3 +134,23 @@ Discover accepts q, skill and location parameters, all applied with field-visibi
 checks. PUT /members/{id}/dismiss excludes the profile from that viewer's discovery.
 DELETE on the same path restores it. Dismissal does not block contact or alter the
 other member's account. Android offers undo for its most recent dismissal.
+
+## Cohort membership and moderation
+
+Cohort creation accepts visibility PUBLIC or PRIVATE and join_policy OPEN, APPROVAL
+or INVITE. PRIVATE requires INVITE. Directory results include public Cohorts plus
+private Cohorts where the caller is active or invited. The response includes role,
+is_owner and membership_status.
+
+POST /cohorts/{id}/join returns status ACTIVE or REQUESTED. POST /cohorts/{id}/leave
+ends active membership, declines an invitation or withdraws a request. Owners must
+transfer ownership first. GET /cohorts/{id}/members requires active membership.
+
+Moderators use GET /cohorts/{id}/requests and POST /cohorts/{id}/members/{user} with
+action invite, approve, decline or remove. Only owners can promote/demote moderators
+or transfer ownership. Removed members need an explicit new invitation to return.
+
+POST /cohorts/{id}/posts/{post}/moderate accepts action hide or restore and a reason.
+GET /cohorts/{id}/moderation returns an audit history to active moderators. Hiding
+preserves the database record while excluding the post and its discussion from
+member access. This endpoint does not yet moderate individual comments.

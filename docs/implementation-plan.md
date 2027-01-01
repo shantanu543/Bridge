@@ -33,7 +33,7 @@ Implemented locally: persistent direct messages, accepted-connection checks on r
 
 ## Phase 5 — Cohorts (in progress)
 
-Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Implemented: member-only comments and reactions. Remaining: member directory, private cohorts, moderator actions, and scoped moderation review.
+Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Implemented: member-only comments and reactions. Implemented: member directory, public open/approval/invitation policies, private invitation-only Cohorts, join request review, member removal, moderator management, ownership transfer, leave, and audited post hide/restore. Comment moderation, content reporting and broader scoped moderation review remain.
 
 ## Phase 6 — Pods (in progress)
 
@@ -146,3 +146,18 @@ Private names are masked in connection/chat lists and Pod member directories. De
 card fields retain their existing member audience, while expanded professional fields
 are private until the owner shares them. No resumes, email, source records or score
 internals are included in member profile responses.
+
+## Cohort controls verified on 2027-01-02
+
+Private Cohorts require invitations. Public Cohorts can be open, approval-required
+or invitation-only. Invitations do not grant discussion access until accepted. Owners
+must transfer ownership before leaving, and removed members cannot rejoin themselves.
+Moderators can hide/restore posts with recorded reasons. Hidden posts cannot be read,
+commented on or reacted to through the discussion endpoints. Concurrent joins serialize
+on the Cohort row and preserve a single membership.
+
+Android includes policy selection, My Cohorts filtering, member lists, join request
+review, invitations to connections, member/moderator controls, ownership transfer and
+post moderation history. Creation/post drafts remain available after failed requests.
+Comment moderation, cohort-specific reports and shared-block content filtering remain
+separate work. Existing private/public profile field rules apply to member names.

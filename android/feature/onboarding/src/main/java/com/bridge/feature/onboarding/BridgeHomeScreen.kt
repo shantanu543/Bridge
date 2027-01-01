@@ -424,45 +424,114 @@ private fun ColumnScope.ConnectionsContent(state: CommunityState, viewModel: Com
 }
 
 @Composable
+private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel: CommunityViewModel, cohort: com.bridge.core.network.CohortDto) {
+    var membersOpen by rememberSaveable(cohort.id) { mutableStateOf(false) }
+    var adminOpen by rememberSaveable(cohort.id) { mutableStateOf(false) }
+    var leaveConfirm by rememberSaveable(cohort.id) { mutableStateOf(false) }
+    var memberAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var postAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reason by rememberSaveable { mutableStateOf("") }
+    var draft by rememberSaveable(cohort.id) { mutableStateOf("") }
+    memberAction?.let { (user, action) ->
+        AlertDialog(onDismissRequest = { memberAction = null }, title = { Text("Confirm " + action + "?") },
+            text = { Text(if (action == "transfer") "This member will become the Cohort owner." else "Update this Cohort membership?") },
+            confirmButton = { TextButton(enabled = !state.saving, onClick = { viewModel.manageCohortMember(cohort, user, action); memberAction = null }) { Text("Confirm") } },
+            dismissButton = { TextButton(onClick = { memberAction = null }) { Text("Cancel") } })
+    }
+    postAction?.let { (post, action) ->
+        AlertDialog(onDismissRequest = { postAction = null }, title = { Text(if (action == "hide") "Hide discussion post?" else "Restore discussion post?") },
+            text = { OutlinedTextField(reason, { reason = it.take(2000) }, label = { Text("Moderation reason") }) },
+            confirmButton = { TextButton(enabled = !state.saving && reason.isNotBlank(), onClick = { viewModel.moderateCohortPost(cohort, post, action, reason); postAction = null }) { Text("Confirm") } },
+            dismissButton = { TextButton(onClick = { postAction = null }) { Text("Cancel") } })
+    }
+    if (leaveConfirm) AlertDialog(onDismissRequest = { leaveConfirm = false }, title = { Text("Leave this Cohort?") },
+        text = { Text("You will lose access to its discussions and member list.") },
+        confirmButton = { TextButton(onClick = { leaveConfirm = false; viewModel.leaveCohort(cohort) }) { Text("Leave") } },
+        dismissButton = { TextButton(onClick = { leaveConfirm = false }) { Text("Cancel") } })
+    Row {
+        TextButton(onClick = viewModel::closeCohort) { Text("All Cohorts") }
+        TextButton(onClick = { viewModel.selectCohort(cohort) }) { Text("Refresh") }
+    }
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text(cohort.name, style = MaterialTheme.typography.titleLarge)
+            Text(cohort.topic + " · " + cohort.members + " members")
+            Text(cohort.description)
+            Row {
+                TextButton(onClick = { membersOpen = !membersOpen }) { Text("Members") }
+                if (cohort.role == "MODERATOR") TextButton(onClick = { adminOpen = !adminOpen }) { Text("Moderation") }
+                if (!cohort.isOwner) TextButton(onClick = { leaveConfirm = true }) { Text("Leave") }
+            }
+        }
+        if (membersOpen) items(state.cohortMembers, key = { "member-" + it.userId }) { member ->
+            Column {
+                Text(member.name + " · " + if (member.isOwner) "Owner" else member.role.lowercase())
+                if (cohort.role == "MODERATOR" && !member.isOwner && !member.isSelf) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    if (member.role != "MODERATOR" || cohort.isOwner) TextButton(onClick = { memberAction = member.userId to "remove" }) { Text("Remove") }
+                    if (cohort.isOwner) {
+                        TextButton(onClick = { memberAction = member.userId to if (member.role == "MODERATOR") "demote" else "promote" }) { Text(if (member.role == "MODERATOR") "Demote" else "Make moderator") }
+                        TextButton(onClick = { memberAction = member.userId to "transfer" }) { Text("Transfer ownership") }
+                    }
+                }
+            }
+        }
+        if (adminOpen && cohort.role == "MODERATOR") {
+            item { Text("Join requests", style = MaterialTheme.typography.titleMedium) }
+            items(state.cohortRequests, key = { "request-" + it.userId }) { request ->
+                Text(request.name)
+                Row {
+                    TextButton(enabled = !state.saving, onClick = { viewModel.manageCohortMember(cohort, request.userId, "approve") }) { Text("Approve") }
+                    TextButton(enabled = !state.saving, onClick = { viewModel.manageCohortMember(cohort, request.userId, "decline") }) { Text("Decline") }
+                }
+            }
+            item { Text("Invite a connection", style = MaterialTheme.typography.titleMedium) }
+            items(state.connections.filter { it.status == "ACCEPTED" && state.cohortMembers.none { member -> member.userId == it.memberId } }, key = { "invite-" + it.id }) { connection ->
+                TextButton(onClick = { memberAction = connection.memberId to "invite" }) { Text("Invite " + connection.fullName) }
+            }
+            item { Text("Moderation history", style = MaterialTheme.typography.titleMedium) }
+            items(state.cohortAudit, key = { "audit-" + it.id }) { audit ->
+                Text(audit.action + " · " + audit.reason, style = MaterialTheme.typography.bodySmall)
+                if (audit.action == "hide") TextButton(onClick = { reason = ""; postAction = audit.targetId to "restore" }) { Text("Restore post") }
+            }
+        }
+        items(state.cohortPosts, key = { it.id }) { item ->
+            var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+            var comment by rememberSaveable(item.id) { mutableStateOf("") }
+            val discussion = state.discussions[item.id]
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(item.body)
+                    Row {
+                        TextButton(onClick = { expanded = !expanded; if (expanded) viewModel.loadDiscussion(item.id) }) { Text(if (expanded) "Close discussion" else "Discussion") }
+                        if (cohort.role == "MODERATOR") TextButton(onClick = { reason = ""; postAction = item.id to "hide" }) { Text("Hide post") }
+                    }
+                    if (expanded && discussion != null) {
+                        TextButton(enabled = !state.saving, onClick = { viewModel.reactToPost(item.id, !discussion.reacted) }) { Text((if (discussion.reacted) "Unlike" else "Like") + " · " + discussion.reactions) }
+                        discussion.comments.forEach { Text(it.body, Modifier.padding(vertical = 4.dp)) }
+                        OutlinedTextField(comment, { comment = it }, label = { Text("Comment") })
+                        Button(enabled = !state.saving && comment.isNotBlank(), onClick = { viewModel.commentOnPost(item.id, comment) { comment = "" } }) { Text("Reply") }
+                    }
+                }
+            }
+        }
+    }
+    Row {
+        OutlinedTextField(draft, { draft = it.take(4000) }, label = { Text("Share with Cohort") }, modifier = Modifier.weight(1f))
+        Button(enabled = !state.saving && draft.isNotBlank(), onClick = { viewModel.postToCohort(cohort, draft) { draft = "" } }) { Text("Post") }
+    }
+}
+
+@Composable
 private fun ColumnScope.CohortsContent(state: CommunityState, viewModel: CommunityViewModel) {
     var name by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var createOpen by rememberSaveable { mutableStateOf(false) }
+    var visibility by rememberSaveable { mutableStateOf("PUBLIC") }
+    var joinPolicy by rememberSaveable { mutableStateOf("OPEN") }
+    var mineOnly by rememberSaveable { mutableStateOf(false) }
     state.selectedCohort?.let { cohort ->
-        OutlinedButton(onClick = viewModel::closeCohort) { Text("← All Cohorts") }
-        Text(cohort.name, style = MaterialTheme.typography.titleLarge)
-        Text("${cohort.topic} · ${cohort.members} members")
-        Text(cohort.description)
-        state.cohortPosts.forEach { item ->
-            var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-            var comment by rememberSaveable(item.id) { mutableStateOf("") }
-            val discussion = state.discussions[item.id]
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(item.body)
-                    TextButton(onClick = {
-                        expanded = !expanded
-                        if (expanded) viewModel.loadDiscussion(item.id)
-                    }) { Text(if (expanded) "Close discussion" else "Discussion") }
-                    if (expanded && discussion != null) {
-                        TextButton(enabled = !state.saving, onClick = {
-                            viewModel.reactToPost(item.id, !discussion.reacted)
-                        }) { Text("${if (discussion.reacted) "Unlike" else "Like"} · ${discussion.reactions}") }
-                        discussion.comments.forEach { Text(it.body, Modifier.padding(vertical = 4.dp)) }
-                        OutlinedTextField(comment, { comment = it }, label = { Text("Comment") })
-                        Button(enabled = !state.saving && comment.isNotBlank(), onClick = {
-                            viewModel.commentOnPost(item.id, comment); comment = ""
-                        }) { Text("Reply") }
-                    }
-                }
-            }
-        }
-        var post by rememberSaveable(cohort.id) { mutableStateOf("") }
-        Row {
-            OutlinedTextField(post, { post = it }, label = { Text("Share with Cohort") }, modifier = Modifier.weight(1f))
-            Button(enabled = post.length >= 1, onClick = { viewModel.postToCohort(cohort, post); post = "" }) { Text("Post") }
-        }
+        CohortDiscussionContent(state, viewModel, cohort)
         return
     }
     FeatureHeader("Cohorts", "Larger communities built around shared interests.")
@@ -474,11 +543,11 @@ private fun ColumnScope.CohortsContent(state: CommunityState, viewModel: Communi
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = true, onClick = {}, label = { Text("Discover") })
-        FilterChip(selected = false, onClick = {}, label = { Text("My Cohorts") })
+        FilterChip(selected = !mineOnly, onClick = { mineOnly = false }, label = { Text("Discover") })
+        FilterChip(selected = mineOnly, onClick = { mineOnly = true }, label = { Text("My Cohorts") })
     }
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.cohorts, key = { it.id }) { cohort ->
+        items(state.cohorts.filter { !mineOnly || it.joined || it.membershipStatus in listOf("INVITED", "REQUESTED") }, key = { it.id }) { cohort ->
             Card(
                     Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -499,9 +568,11 @@ private fun ColumnScope.CohortsContent(state: CommunityState, viewModel: Communi
                             Text("${cohort.topic}  ·  ${cohort.members} members", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    Text(cohort.visibility.lowercase() + " · " + cohort.joinPolicy.lowercase(), style = MaterialTheme.typography.labelSmall)
                     Text(cohort.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+                    if (cohort.membershipStatus in listOf("REQUESTED", "INVITED")) TextButton(enabled = !state.saving, onClick = { viewModel.leaveCohort(cohort) }) { Text(if (cohort.membershipStatus == "INVITED") "Decline invitation" else "Withdraw join request") }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        if (!cohort.joined) TextButton(enabled = !state.saving, onClick = { viewModel.joinCohort(cohort) }) { Text("Join cohort"); Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        if (!cohort.joined) TextButton(enabled = !state.saving && cohort.membershipStatus !in listOf("REQUESTED", "REMOVED") && (cohort.joinPolicy != "INVITE" || cohort.membershipStatus == "INVITED"), onClick = { viewModel.joinCohort(cohort) }) { Text(when (cohort.membershipStatus) { "INVITED" -> "Accept invitation"; "REQUESTED" -> "Request pending"; "REMOVED" -> "Membership removed"; else -> if (cohort.joinPolicy == "APPROVAL") "Request to join" else if (cohort.joinPolicy == "INVITE") "Invitation required" else "Join cohort" }); Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         else TextButton(onClick = { viewModel.selectCohort(cohort) }) { Text("Open discussions"); Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     }
                 }
@@ -512,16 +583,26 @@ private fun ColumnScope.CohortsContent(state: CommunityState, viewModel: Communi
         onDismissRequest = { createOpen = false },
         title = { Text("Create a Cohort") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 OutlinedTextField(topic, { topic = it }, label = { Text("Topic") }, singleLine = true)
                 OutlinedTextField(description, { description = it }, label = { Text("Description") }, minLines = 2)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Private Cohort", Modifier.weight(1f))
+                    androidx.compose.material3.Switch(visibility == "PRIVATE", { value -> visibility = if (value) "PRIVATE" else "PUBLIC"; joinPolicy = if (value) "INVITE" else "OPEN" })
+                }
+                if (visibility == "PUBLIC") Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf("OPEN", "APPROVAL", "INVITE").forEach { policy ->
+                        FilterChip(selected = joinPolicy == policy, onClick = { joinPolicy = policy }, label = { Text(policy.lowercase().replaceFirstChar { it.uppercase() }) })
+                    }
+                } else Text("Only invited members can join this Cohort.")
             }
         },
         confirmButton = {
             TextButton(enabled = !state.saving && name.length >= 3 && topic.length >= 2 && description.length >= 10, onClick = {
-                viewModel.createCohort(name, topic, description)
-                name = ""; topic = ""; description = ""; createOpen = false
+                viewModel.createCohort(name, topic, description, visibility, joinPolicy) {
+                    name = ""; topic = ""; description = ""; createOpen = false
+                }
             }) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = { createOpen = false }) { Text("Cancel") } },

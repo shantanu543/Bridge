@@ -625,3 +625,158 @@ def test_hidden_name_is_masked_in_connections_and_chat(journey):
     )
     chats = client.get("/api/v1/conversations", headers=connection[1]).json()
     assert chats[0]["full_name"] == "Bridge member"
+
+
+def test_private_cohort_invitation_moderation_and_transfer(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    created = client.post(
+        "/api/v1/cohorts",
+        headers=owner[1],
+        json={
+            "name": "Synthetic private cohort",
+            "topic": "Test topic",
+            "description": "Private cohort integration journey.",
+            "visibility": "PRIVATE",
+            "join_policy": "INVITE",
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = created.json()["id"]
+    base = "/api/v1/cohorts/" + cid
+    assert cid not in [
+        row["id"] for row in client.get("/api/v1/cohorts", headers=outsider[1]).json()
+    ]
+    assert client.post(base + "/join", headers=guest[1]).status_code == 404
+    assert client.get(base + "/members", headers=guest[1]).status_code == 403
+    assert (
+        client.post(
+            base + "/members/" + guest[0], headers=owner[1], json={"action": "invite"}
+        ).status_code
+        == 200
+    )
+    invited = client.get("/api/v1/cohorts", headers=guest[1]).json()[0]
+    assert invited["membership_status"] == "INVITED"
+    assert client.get(base + "/posts", headers=guest[1]).status_code == 403
+    assert client.post(base + "/join", headers=guest[1]).json()["status"] == "ACTIVE"
+    assert len(client.get(base + "/members", headers=guest[1]).json()) == 2
+    post = client.post(
+        base + "/posts", headers=guest[1], json={"body": "Synthetic member discussion"}
+    ).json()["id"]
+    moderation = base + "/posts/" + post + "/moderate"
+    assert (
+        client.post(
+            moderation, headers=guest[1], json={"action": "hide", "reason": "Synthetic review"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            moderation, headers=owner[1], json={"action": "hide", "reason": "Synthetic review"}
+        ).status_code
+        == 200
+    )
+    assert client.get(base + "/posts", headers=guest[1]).json() == []
+    assert (
+        client.get("/api/v1/cohort-posts/" + post + "/discussion", headers=guest[1]).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/cohort-posts/" + post + "/comments",
+            headers=guest[1],
+            json={"body": "Should fail"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            moderation, headers=owner[1], json={"action": "restore", "reason": "Review completed"}
+        ).status_code
+        == 200
+    )
+    assert len(client.get(base + "/posts", headers=guest[1]).json()) == 1
+    assert client.get(base + "/moderation", headers=guest[1]).status_code == 403
+    assert len(client.get(base + "/moderation", headers=owner[1]).json()) == 3
+    assert client.post(base + "/leave", headers=owner[1]).status_code == 409
+    assert (
+        client.post(
+            base + "/members/" + guest[0], headers=owner[1], json={"action": "transfer"}
+        ).status_code
+        == 200
+    )
+    assert client.post(base + "/leave", headers=owner[1]).status_code == 200
+    assert client.get(base + "/posts", headers=owner[1]).status_code == 403
+
+
+def test_approval_cohort_rejects_bypass_and_removed_rejoin(journey):
+    client, members = journey
+    owner, applicant, outsider = members
+    created = client.post(
+        "/api/v1/cohorts",
+        headers=owner[1],
+        json={
+            "name": "Synthetic approval cohort",
+            "topic": "Test topic",
+            "description": "Join requests require moderator approval.",
+            "join_policy": "APPROVAL",
+        },
+    )
+    assert created.status_code == 201, created.text
+    base = "/api/v1/cohorts/" + created.json()["id"]
+    assert client.post(base + "/join", headers=applicant[1]).json()["status"] == "REQUESTED"
+    assert client.get(base + "/posts", headers=applicant[1]).status_code == 403
+    assert client.get(base + "/requests", headers=outsider[1]).status_code == 403
+    assert (
+        client.post(
+            base + "/members/" + applicant[0], headers=outsider[1], json={"action": "approve"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            base + "/members/" + applicant[0], headers=owner[1], json={"action": "approve"}
+        ).status_code
+        == 200
+    )
+    assert client.get(base + "/posts", headers=applicant[1]).status_code == 200
+    assert (
+        client.post(
+            base + "/members/" + applicant[0], headers=owner[1], json={"action": "remove"}
+        ).status_code
+        == 200
+    )
+    assert client.post(base + "/join", headers=applicant[1]).status_code == 404
+    assert client.get(base + "/posts", headers=applicant[1]).status_code == 403
+    assert (
+        client.post(
+            base + "/posts", headers=applicant[1], json={"body": "Must fail after removal"}
+        ).status_code
+        == 403
+    )
+
+
+def test_concurrent_cohort_joins_do_not_duplicate_membership(journey):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, members = journey
+    owner, guest, _ = members
+    created = client.post(
+        "/api/v1/cohorts",
+        headers=owner[1],
+        json={
+            "name": "Synthetic concurrent cohort",
+            "topic": "Testing",
+            "description": "Simultaneous join requests remain a single membership.",
+        },
+    )
+    assert created.status_code == 201, created.text
+    base = "/api/v1/cohorts/" + created.json()["id"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(
+            pool.map(lambda _: client.post(base + "/join", headers=guest[1]), range(4))
+        )
+    assert all(response.status_code == 200 for response in responses)
+    roster = client.get(base + "/members", headers=owner[1]).json()
+    assert len(roster) == 2
+    assert sum(row["user_id"] == guest[0] for row in roster) == 1
