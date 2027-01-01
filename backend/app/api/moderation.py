@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ async def reviewer(
 
 
 class Decision(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     outcome: Literal["DISMISSED", "ESCALATED", "SUSPENDED"]
     note: str = Field(min_length=5, max_length=2000)
 
@@ -45,6 +46,7 @@ async def queue(
     return [
         {
             "id": r.id,
+            "can_review": member.user.id not in (r.reporter_id, r.reported_id),
             "reported_id": r.reported_id,
             "source_type": r.source_type,
             "source_id": r.source_id,
@@ -88,3 +90,11 @@ async def decide(
     )
     await session.commit()
     return {"id": report.id, "status": report.status}
+
+
+@router.get("/access")
+async def access(
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return {"reviewer": await session.get(ModerationReviewer, member.user.id) is not None}

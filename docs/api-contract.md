@@ -164,7 +164,7 @@ Hidden comments are excluded from discussions, with audit actions comment_hide a
 comment_restore. Audit history allows restoration without exposing hidden text.
 
 POST /reports accepts source_type (COHORT_POST, COHORT_COMMENT, POD_MESSAGE,
-POD_RESOURCE), source_id, reason (HARASSMENT, SPAM, IMPERSONATION, INAPPROPRIATE,
+POD_RESOURCE, DIRECT_MESSAGE, REFERRAL), source_id, reason (HARASSMENT, SPAM, IMPERSONATION, INAPPROPRIATE,
 OTHER) and optional details (max 2000). The server derives the author and verifies
 content visibility and active membership. Missing/inaccessible/blocked content returns
 404, own content 422, and more than five accepted submissions per minute 429.
@@ -175,3 +175,28 @@ Cohort post/comment responses include is_mine. Shared content queries apply two-
 blocks before result limits; inaccessible parent posts also deny discussion/comment/
 reaction access. Pod messages/resources are filtered likewise. New group notifications
 skip blocked recipients; group membership and administrative rosters are retained.
+
+
+## Reporting and reviewer workflows
+
+DIRECT_MESSAGE resolves the sender from a message in a conversation containing the
+caller. REFERRAL resolves the requester from a referral containing the caller.
+Outsiders receive 404; authors receive 422. Evidence includes message/referral text
+and source context, with an attachment ID when present; binaries and credentials
+are excluded. Existing block checks and shared content-report limits still apply.
+
+Pod resource/message responses include is_mine for report-control visibility.
+Android report and comment-moderation requests use the api/v1 prefix.
+
+GET /moderation/access returns {reviewer: boolean} to the authenticated caller.
+It does not grant access. Explicit grants are still administered separately.
+GET /moderation/reports requires reviewer access and includes can_review, false for
+the reporter or reported member. POST /moderation/reports/{id}/decision accepts
+outcome DISMISSED, ESCALATED or SUSPENDED and a trimmed note of 5–2000 characters.
+Conflicted reviewers receive 403; previously decided reports receive 404. Suspension
+makes the reported account unavailable to authenticated APIs. Decisions retain an
+audit record. The current queue contains up to 100 OPEN reports.
+
+Development demo refresh preserves local_demo/onboarding_complete only for the
+reserved synthetic demo member when the dev bypass is enabled. This does not bypass
+normal onboarding for other members or enable the dev endpoint in other environments.

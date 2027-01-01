@@ -63,6 +63,9 @@ data class CommunityState(
     val referrals: List<ReferralDto> = emptyList(),
     val referralQuota: ReferralQuotaDto? = null,
     val notifications: List<NotificationDto> = emptyList(),
+    val reportTarget: Pair<String, String>? = null,
+    val reviewer: Boolean = false,
+    val reviewReports: List<com.bridge.core.network.ReviewReportDto> = emptyList(),
     val notice: String? = null,
 )
 
@@ -83,8 +86,9 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
                 val pods = repository.loadPods()
                 val conversations = repository.loadConversations()
                 val referrals = repository.loadReferrals()
+                val reviewer = repository.reviewerAccess().reviewer
                 val quota = repository.loadReferralQuota()
-                CommunityState(intents = intents, members = members, connections = connections, cohorts = cohorts, pods = pods, conversations = conversations, referrals = referrals, referralQuota = quota)
+                CommunityState(reviewer = reviewer, intents = intents, members = members, connections = connections, cohorts = cohorts, pods = pods, conversations = conversations, referrals = referrals, referralQuota = quota)
             }.onSuccess { loaded ->
                 mutableState.value = loaded
             }.onFailure { error ->
@@ -280,9 +284,24 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         refreshCohort(cohort.id)
         true to { s, _ -> s }
     }
+    fun openContentReport(type: String, id: String) { mutableState.value = mutableState.value.copy(reportTarget = type to id, error = null) }
+    fun closeContentReport() { if (!mutableState.value.saving) mutableState.value = mutableState.value.copy(reportTarget = null) }
     fun reportContent(type: String, id: String, reason: String, details: String?) = mutate("Report sent for review.") {
         repository.reportContent(type, id, reason, details)
-        true to { s, _ -> s }
+        true to { s, _ -> s.copy(reportTarget = null) }
+    }
+    fun loadReviewReports() {
+        viewModelScope.launch {
+            runCatching { repository.reviewReports() }
+                .onSuccess { mutableState.value = mutableState.value.copy(reviewReports = it, error = null) }
+                .onFailure { mutableState.value = mutableState.value.copy(reviewReports = emptyList(), error = it.message) }
+        }
+    }
+    fun reviewDecision(id: String, outcome: String, note: String, onSaved: () -> Unit) = mutate("Review decision recorded.") {
+        repository.reviewDecision(id, outcome, note)
+        val reports = repository.reviewReports()
+        onSaved()
+        reports to { s, v -> s.copy(reviewReports = v) }
     }
     fun moderateCohortComment(cohort: CohortDto, comment: String, action: String, reason: String) = mutate("Comment moderation saved.") {
         repository.moderateCohortComment(cohort.id, comment, action, reason)

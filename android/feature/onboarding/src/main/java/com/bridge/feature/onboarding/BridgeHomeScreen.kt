@@ -113,6 +113,7 @@ fun BridgeHomeScreen(
         }
     }
     val state by viewModel.state.collectAsState()
+    ContentReportDialog(state, viewModel)
     val openNotifications = (androidx.compose.ui.platform.LocalContext.current as? Activity)?.intent?.getBooleanExtra("open_notifications", false) == true
     var selected by remember { mutableIntStateOf(if (openNotifications) 6 else 0) }
     LaunchedEffect(openNotifications) { if (openNotifications) viewModel.loadNotifications() }
@@ -159,6 +160,7 @@ fun BridgeHomeScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Bridge", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = BridgePalette.navy)
                 }
+                if (state.reviewer) TextButton(onClick = { selected = 7; viewModel.loadReviewReports() }) { Text("Review") }
                 IconButton(onClick = { selected = 5; viewModel.refreshConnections() }) {
                     Icon(Icons.Outlined.PeopleAlt, contentDescription = "Connections", tint = MaterialTheme.colorScheme.primary)
                 }
@@ -185,6 +187,7 @@ fun BridgeHomeScreen(
                 selected == 4 -> ProfileContent(state, viewModel, onPassport, onSignOut)
                 selected == 5 -> ConnectionsContent(state, viewModel)
                 selected == 6 -> NotificationsContent(state, viewModel)
+                selected == 7 -> ReviewerContent(state, viewModel)
                 else -> DiscoverContent(state, viewModel)
             }
         }
@@ -430,26 +433,12 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
     var leaveConfirm by rememberSaveable(cohort.id) { mutableStateOf(false) }
     var memberAction by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reason by remember { mutableStateOf("") }
-    var reportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var reportDetails by remember { mutableStateOf("") }
-    var reportReason by remember { mutableStateOf("SPAM") }
     var commentAction by remember { mutableStateOf<Pair<String, String>?>(null) }
     commentAction?.let { (id, action) ->
         AlertDialog(onDismissRequest = { commentAction = null }, title = { Text("Moderate comment") },
             text = { OutlinedTextField(reason, { reason = it.take(2000) }, label = { Text("Reason") }) },
             confirmButton = { TextButton(enabled = !state.saving && reason.isNotBlank(), onClick = { viewModel.moderateCohortComment(cohort, id, action, reason); commentAction = null }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { commentAction = null }) { Text("Cancel") } })
-    }
-    reportTarget?.let { (type, id) ->
-        AlertDialog(onDismissRequest = { reportTarget = null }, title = { Text("Report content") },
-            text = { Column {
-                listOf("SPAM", "HARASSMENT", "INAPPROPRIATE", "OTHER").forEach { choice ->
-                    TextButton(onClick = { reportReason = choice }) { Text((if (choice == reportReason) "✓ " else "") + choice) }
-                }
-                OutlinedTextField(reportDetails, { reportDetails = it.take(2000) }, label = { Text("Details (optional)") })
-            } },
-            confirmButton = { TextButton(enabled = !state.saving, onClick = { viewModel.reportContent(type, id, reportReason, reportDetails.ifBlank { null }); reportTarget = null }) { Text("Send report") } },
-            dismissButton = { TextButton(onClick = { reportTarget = null }) { Text("Cancel") } })
     }
     var postAction by remember { mutableStateOf<Pair<String, String>?>(null) }
     var draft by rememberSaveable(cohort.id) { mutableStateOf("") }
@@ -523,7 +512,7 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(item.body)
-                    if (!item.isMine) TextButton(onClick = { reportDetails = ""; reportTarget = "COHORT_POST" to item.id }) { Text("Report post") }
+                    if (!item.isMine) TextButton(onClick = { viewModel.openContentReport("COHORT_POST", item.id) }) { Text("Report post") }
                     Row {
                         TextButton(onClick = { expanded = !expanded; if (expanded) viewModel.loadDiscussion(item.id) }) { Text(if (expanded) "Close discussion" else "Discussion") }
                         if (cohort.role == "MODERATOR") TextButton(onClick = { reason = ""; postAction = item.id to "hide" }) { Text("Hide post") }
@@ -533,7 +522,7 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
                         discussion.comments.forEach { reply ->
                             Text(reply.body, Modifier.padding(vertical = 4.dp))
                             Row {
-                                if (!reply.isMine) TextButton(onClick = { reportDetails = ""; reportTarget = "COHORT_COMMENT" to reply.id }) { Text("Report comment") }
+                                if (!reply.isMine) TextButton(onClick = { viewModel.openContentReport("COHORT_COMMENT", reply.id) }) { Text("Report comment") }
                                 if (cohort.role == "MODERATOR") TextButton(onClick = { reason = ""; commentAction = reply.id to "hide" }) { Text("Hide comment") }
                             }
                         }
@@ -695,6 +684,7 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
                     runCatching { context.startActivity(android.content.Intent(
                         android.content.Intent.ACTION_VIEW, android.net.Uri.parse(resource.url))) }
                 }) { Text(resource.title) }
+                if (!resource.isMine) TextButton(onClick = { viewModel.openContentReport("POD_RESOURCE", resource.id) }) { Text("Report resource") }
             }
             OutlinedTextField(resourceTitle, { resourceTitle = it }, label = { Text("Resource title") })
             OutlinedTextField(resourceUrl, { resourceUrl = it }, label = { Text("HTTPS link") })
@@ -730,7 +720,10 @@ private fun ColumnScope.PodsContent(state: CommunityState, viewModel: CommunityV
                     color = BridgePalette.white,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(message.body, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = BridgePalette.ink)
+                    Column {
+                        Text(message.body, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = BridgePalette.ink)
+                        if (!message.isMine) TextButton(onClick = { viewModel.openContentReport("POD_MESSAGE", message.id) }) { Text("Report message") }
+                    }
                 }
             }
         }
@@ -887,6 +880,7 @@ private fun ColumnScope.ChatContent(state: CommunityState, viewModel: CommunityV
                     message.attachment?.let { attachment ->
                         TextButton(onClick = { viewModel.openAttachment(attachment, context) }) { Text(attachment.name, color = if (mine) BridgePalette.white else BridgePalette.violet) }
                     }
+                    if (!mine) TextButton(onClick = { viewModel.openContentReport("DIRECT_MESSAGE", message.id) }) { Text("Report message") }
                     if (mine && message.read) Text("Read", Modifier.padding(8.dp), color = BridgePalette.white, style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -1033,6 +1027,7 @@ private fun ColumnScope.ProfileContent(state: CommunityState, viewModel: Communi
         Text("Sent, accepted and declined requests will show up here.", style = MaterialTheme.typography.bodySmall, color = BridgePalette.muted)
     }
     state.referrals.forEach { referral ->
+        if (referral.incoming) TextButton(onClick = { viewModel.openContentReport("REFERRAL", referral.id) }) { Text("Report referral request") }
         Text("${referral.company} · ${referral.role} · ${referral.status}", style = MaterialTheme.typography.bodyMedium, color = BridgePalette.ink, modifier = Modifier.padding(vertical = 4.dp))
         if (referral.status == "SENT" && !referral.incoming) {
             var confirmWithdraw by rememberSaveable(referral.id) { mutableStateOf(false) }
@@ -1211,6 +1206,66 @@ private fun ColumnScope.NotificationsContent(state: CommunityState, viewModel: C
                     if (notification.readAt == null) OutlinedButton(onClick = { viewModel.markNotificationRead(notification.id) }) { Text("Mark as read") }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun ContentReportDialog(state: CommunityState, viewModel: CommunityViewModel) {
+    val target = state.reportTarget ?: return
+    var reason by rememberSaveable(target) { mutableStateOf("SPAM") }
+    var details by rememberSaveable(target) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = viewModel::closeContentReport,
+        title = { Text("Report content") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            listOf("SPAM", "HARASSMENT", "IMPERSONATION", "INAPPROPRIATE", "OTHER").forEach { choice ->
+                FilterChip(selected = choice == reason, enabled = !state.saving,
+                    onClick = { reason = choice }, label = { Text(choice.lowercase().replaceFirstChar { it.uppercase() }) })
+            }
+            OutlinedTextField(details, { details = it.take(2000) }, enabled = !state.saving, label = { Text("Details (optional)") })
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = !state.saving, onClick = {
+            viewModel.reportContent(target.first, target.second, reason, details.ifBlank { null })
+        }) { Text(if (state.saving) "Sending…" else "Send report") } },
+        dismissButton = { TextButton(enabled = !state.saving, onClick = viewModel::closeContentReport) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ColumnScope.ReviewerContent(state: CommunityState, viewModel: CommunityViewModel) {
+    if (!state.reviewer) { Text("Reviewer access required."); return }
+    FeatureHeader("Review reports", "Private evidence for authorized reviewers.")
+    TextButton(enabled = !state.saving, onClick = viewModel::loadReviewReports) { Text("Refresh reports") }
+    var selected by remember { mutableStateOf<com.bridge.core.network.ReviewReportDto?>(null) }
+    var outcome by rememberSaveable { mutableStateOf("DISMISSED") }
+    var note by rememberSaveable { mutableStateOf("") }
+    selected?.let { report ->
+        AlertDialog(onDismissRequest = { if (!state.saving) selected = null }, title = { Text("Confirm review decision") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Report: " + report.reason + " · " + report.sourceType)
+                listOf("DISMISSED", "ESCALATED", "SUSPENDED").forEach { value ->
+                    FilterChip(selected = outcome == value, enabled = !state.saving, onClick = { outcome = value }, label = { Text(value.lowercase().replaceFirstChar { it.uppercase() }) })
+                }
+                if (outcome == "SUSPENDED") Text("This suspends the reported member's account.")
+                OutlinedTextField(note, { note = it.take(2000) }, enabled = !state.saving, label = { Text("Decision note (at least 5 characters)") })
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { TextButton(enabled = !state.saving && note.trim().length >= 5, onClick = { viewModel.reviewDecision(report.id, outcome, note) { selected = null } }) { Text("Record decision") } },
+            dismissButton = { TextButton(enabled = !state.saving, onClick = { selected = null }) { Text("Cancel") } })
+    }
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.reviewReports.isEmpty()) item { Text("No reports loaded. Refresh to check the queue.") }
+        items(state.reviewReports, key = { it.id }) { report ->
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                Text(report.sourceType + " · " + report.reason, style = MaterialTheme.typography.titleSmall)
+                report.details?.let { Text(it) }
+                report.evidence?.forEach { (field, value) -> Text(field.replace('_', ' ') + ": " + value) }
+                if (report.canReview) TextButton(enabled = !state.saving, onClick = { selected = report; note = ""; outcome = "DISMISSED" }) { Text("Review decision") }
+                else Text("A different reviewer must decide this report.")
+            } }
         }
     }
 }

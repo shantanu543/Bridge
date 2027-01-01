@@ -444,11 +444,21 @@ async def _enforce_rate_limit(
                 )
 
 
+def _is_local_demo(user: BridgeUser, settings: Settings) -> bool:
+    return (
+        settings.environment == "dev"
+        and settings.dev_auth_bypass_enabled
+        and user.email == "local-demo@bridge.invalid"
+    )
+
+
 async def _onboarding_complete(
     session: AsyncSession,
     user: BridgeUser,
     settings: Settings,
 ) -> bool:
+    if _is_local_demo(user, settings):
+        return True
     profile = await session.get(Profile, user.id)
     consent_rows = await session.execute(
         select(ConsentRecord.consent_type, ConsentRecord.policy_version).where(
@@ -497,6 +507,7 @@ async def _issue_session(
         expires_in=settings.access_token_ttl_seconds,
         user_id=user.id,
         onboarding_complete=await _onboarding_complete(session, user, settings),
+        local_demo=_is_local_demo(user, settings),
     )
     return response, db_session
 
@@ -1117,6 +1128,7 @@ async def refresh_session(
         expires_in=settings.access_token_ttl_seconds,
         user_id=user.id,
         onboarding_complete=await _onboarding_complete(session, user, settings),
+        local_demo=_is_local_demo(user, settings),
     )
 
 

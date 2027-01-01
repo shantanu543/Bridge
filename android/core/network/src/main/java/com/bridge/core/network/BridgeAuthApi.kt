@@ -332,6 +332,17 @@ data class CohortPostCreateDto(val body: String)
 data class CohortPostDto(val id: String, @SerialName("author_id") val authorId: String, val body: String, @SerialName("is_mine") val isMine: Boolean = false)
 
 @Serializable
+data class ReviewerAccessDto(val reviewer: Boolean)
+
+@Serializable
+data class ReviewReportDto(val id: String, @SerialName("source_type") val sourceType: String,
+    val reason: String, val details: String? = null, val evidence: Map<String, String>? = null,
+    @SerialName("can_review") val canReview: Boolean = false)
+
+@Serializable
+data class ReviewDecisionDto(val outcome: String, val note: String)
+
+@Serializable
 data class ContentReportDto(@SerialName("source_type") val sourceType: String, @SerialName("source_id") val sourceId: String, val reason: String, val details: String?)
 
 @Serializable
@@ -366,6 +377,7 @@ data class MessageCreateDto(val body: String, @SerialName("attachment_id") val a
 data class MessageItemDto(
     val id: String, @SerialName("sender_id") val senderId: String,
     val body: String, @SerialName("created_at") val createdAt: String,
+    @SerialName("is_mine") val isMine: Boolean = false,
     val read: Boolean = false, val attachment: ChatAttachmentDto? = null,
 )
 
@@ -400,7 +412,7 @@ data class PodMemberDto(@SerialName("user_id") val userId: String, val name: Str
 data class MemberActionDto(val status: String)
 
 @Serializable
-data class PodResourceDto(val id: String, val title: String, val url: String)
+data class PodResourceDto(val id: String, val title: String, val url: String, @SerialName("is_mine") val isMine: Boolean = false)
 
 @Serializable
 data class PodResourceCreateDto(val title: String, val url: String)
@@ -588,10 +600,19 @@ interface BridgeAuthApi {
     @POST("api/v1/cohorts/{id}/members/{user}")
     suspend fun manageCohortMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("user") user: String, @Body action: CohortActionDto): CohortStatusDto
 
-    @POST("reports")
+    @GET("api/v1/moderation/access")
+    suspend fun reviewerAccess(@Header("Authorization") authorization: String): ReviewerAccessDto
+
+    @GET("api/v1/moderation/reports")
+    suspend fun reviewReports(@Header("Authorization") authorization: String): List<ReviewReportDto>
+
+    @POST("api/v1/moderation/reports/{id}/decision")
+    suspend fun reviewDecision(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @Body decision: ReviewDecisionDto): CohortStatusDto
+
+    @POST("api/v1/reports")
     suspend fun reportContent(@Header("Authorization") authorization: String, @Body report: ContentReportDto): CohortStatusDto
 
-    @POST("cohorts/{id}/comments/{comment}/moderate")
+    @POST("api/v1/cohorts/{id}/comments/{comment}/moderate")
     suspend fun moderateCohortComment(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("comment") comment: String, @Body action: CohortActionDto): CohortStatusDto
 
     @POST("api/v1/cohorts/{id}/posts/{post}/moderate")

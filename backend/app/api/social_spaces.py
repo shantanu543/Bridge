@@ -21,6 +21,8 @@ from app.models import (
     CohortPost,
     CohortReaction,
     ConnectionRequest,
+    DirectConversation,
+    DirectMessage,
     MemberBlock,
     MemberReport,
     Pod,
@@ -642,7 +644,10 @@ async def pod_resources(
         )
         .order_by(PodResource.created_at.desc())
     )
-    return [{"id": r.id, "title": r.title, "url": r.url} for r in rows]
+    return [
+        {"id": r.id, "title": r.title, "url": r.url, "is_mine": r.author_id == member.user.id}
+        for r in rows
+    ]
 
 
 @router.post("/pods/{pod_id}/resources", status_code=201)
@@ -666,7 +671,7 @@ async def add_pod_resource(
     )
     session.add(row)
     await session.commit()
-    return {"id": row.id, "title": row.title, "url": row.url}
+    return {"id": row.id, "title": row.title, "url": row.url, "is_mine": True}
 
 
 @router.post("/pods/{pod_id}/archive")
@@ -721,7 +726,13 @@ async def pod_messages(
         )
     )
     return [
-        {"id": row.id, "sender_id": row.sender_id, "body": row.body, "created_at": row.created_at}
+        {
+            "id": row.id,
+            "sender_id": row.sender_id,
+            "is_mine": row.sender_id == member.user.id,
+            "body": row.body,
+            "created_at": row.created_at,
+        }
         for row in reversed(rows)
     ]
 
@@ -775,6 +786,7 @@ async def send_pod_message(
     return {
         "id": row.id,
         "sender_id": row.sender_id,
+        "is_mine": row.sender_id == member.user.id,
         "body": row.body,
         "created_at": row.created_at,
     }
@@ -1040,7 +1052,9 @@ async def report_member(
 
 
 class ContentReport(ReportCreate):
-    source_type: str = Field(pattern="^(COHORT_POST|COHORT_COMMENT|POD_MESSAGE|POD_RESOURCE)$")
+    source_type: str = Field(
+        pattern="^(COHORT_POST|COHORT_COMMENT|POD_MESSAGE|POD_RESOURCE|DIRECT_MESSAGE|REFERRAL)$"
+    )
     source_id: UUID
 
 
@@ -1057,6 +1071,8 @@ async def report_content(
         "COHORT_COMMENT": CohortComment,
         "POD_MESSAGE": PodMessage,
         "POD_RESOURCE": PodResource,
+        "DIRECT_MESSAGE": DirectMessage,
+        "REFERRAL": ReferralRequest,
     }
     row = await session.get(models[body.source_type], body.source_id)
     if row is None:
@@ -1069,6 +1085,22 @@ async def report_content(
             raise HTTPException(404, detail="Content unavailable")
         author = row.author_id
         evidence = {"body": row.body, "cohort_id": str(post.cohort_id)}
+    elif isinstance(row, DirectMessage):
+        conversation = await session.get(DirectConversation, row.conversation_id)
+        if conversation is None or member.user.id not in (
+            conversation.member_low_id,
+            conversation.member_high_id,
+        ):
+            raise HTTPException(404, detail="Content unavailable")
+        author = row.sender_id
+        evidence = {"body": row.body, "conversation_id": str(row.conversation_id)}
+        if row.attachment_id:
+            evidence["attachment_id"] = str(row.attachment_id)
+    elif isinstance(row, ReferralRequest):
+        if member.user.id not in (row.requester_id, row.recipient_id):
+            raise HTTPException(404, detail="Content unavailable")
+        author = row.requester_id
+        evidence = {"body": row.message, "company": row.company, "role": row.role}
     else:
         assert isinstance(row, (PodMessage, PodResource))
         if not await session.scalar(_pod_member_query(row.pod_id, member.user.id)):

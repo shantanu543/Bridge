@@ -37,7 +37,7 @@ Implemented locally: public directory, create/join, persistent member posts, and
 
 ## Phase 6 — Pods (in progress)
 
-Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Implemented: member management/admin transfer, resources and archive controls. Implemented: two-way block filtering for Pod messages/resources and suppression of new notifications between blocked members. Remaining: Pod report buttons, roster treatment and broader lifecycle verification.
+Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Implemented: member management/admin transfer, resources and archive controls. Implemented: two-way block filtering for Pod messages/resources and suppression of new notifications between blocked members. Implemented: Pod message/resource reporting controls. Remaining: roster treatment and broader lifecycle verification.
 
 ## Phase 7 — Ask for Referral (in progress)
 
@@ -175,8 +175,33 @@ members in both directions. Direct discussion IDs cannot bypass the block. New
 Cohort/Pod notifications are suppressed between blocked members; existing notifications
 are not deleted. Group membership and administrative member rosters are retained.
 
-Remaining: Android report actions for Pod messages/resources (API implemented),
-content-specific direct-message/referral reports, report deduplication, roster UX for
-blocked members and a native reviewer console. Existing member/profile reports remain
+The next reporting iteration adds Android Pod controls, direct-message/referral reports
+and the restricted native reviewer console (documented below). Remaining: report
+deduplication and roster UX for blocked members. Existing member/profile reports remain
 available. Production/legal/provider dependencies remain as documented earlier.
 See content-safety-test-results.md for verification details.
+
+
+## Reporting workflows verified on 2027-01-02
+
+Android now has one report dialog for Cohort posts/comments, Pod messages/resources,
+incoming direct messages and incoming referral requests. Own-content controls are
+omitted; server authorization remains authoritative. The dialog stays open with its
+draft and error when submission fails, and closes on success. Corrected the report
+and comment-moderation Retrofit paths to include api/v1.
+
+Direct-message reports require conversation participation; referral reports require
+request participation. Authors and text evidence come from server records. Attachment
+reports retain an attachment ID, never a binary payload. Existing two-way block and
+self-report checks and the shared report rate limit apply.
+
+Explicitly granted reviewers have a Review entry with text evidence and a decision
+confirmation. Dismiss, escalate and suspend decisions require a note and are audited.
+Own/reported-member conflicts are disabled in the UI and rejected by the API.
+No production reviewer accounts were provisioned. A temporary grant to the synthetic
+local demo account was removed after the emulator smoke test.
+
+Local demo session refresh now preserves onboarding/demo flags only while the local
+dev bypass is enabled. Normal users continue through normal consent/profile checks.
+See reporting-workflows-test-results.md. Remaining moderation improvements include
+report deduplication, paginated/history/escalation queues and attachment evidence review.

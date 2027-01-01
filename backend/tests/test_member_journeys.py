@@ -929,3 +929,174 @@ def test_private_pod_reporting_blocks_and_report_rate_limit(journey):
     assert client.get(base + "/resources", headers=guest[1]).json() == []
     client.post(base + "/messages", headers=guest[1], json={"body": "Synthetic reverse direction"})
     assert len(client.get(base + "/messages", headers=owner[1]).json()) == 1
+
+
+def test_message_and_referral_reports_restrict_evidence_to_participants(journey):
+    client, members = journey
+    sender, recipient, outsider = members
+    message = client.post(
+        "/api/v1/members/" + recipient[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic private evidence"},
+    )
+    assert message.status_code == 201, message.text
+    referral = client.post(
+        "/api/v1/referrals",
+        headers=sender[1],
+        json={
+            "recipient_id": recipient[0],
+            "company": "Synthetic company",
+            "role": "Synthetic role",
+            "message": "Synthetic referral evidence for safety testing.",
+        },
+    )
+    assert referral.status_code == 201, referral.text
+    for kind, identifier in (
+        ("DIRECT_MESSAGE", message.json()["id"]),
+        ("REFERRAL", referral.json()["id"]),
+    ):
+        report = {
+            "source_type": kind,
+            "source_id": identifier,
+            "reason": "HARASSMENT",
+            "details": "Synthetic report",
+        }
+        assert client.post("/api/v1/reports", headers=outsider[1], json=report).status_code == 404
+        assert client.post("/api/v1/reports", headers=sender[1], json=report).status_code == 422
+        submitted = client.post("/api/v1/reports", headers=recipient[1], json=report)
+        assert submitted.status_code == 201, submitted.text
+        assert "evidence" not in submitted.json()
+    assert (
+        client.post("/api/v1/members/" + sender[0] + "/block", headers=recipient[1]).status_code
+        == 204
+    )
+    assert client.post("/api/v1/reports", headers=recipient[1], json=report).status_code == 404
+
+
+def test_reviewer_access_conflicts_and_single_audited_decision(journey):
+    from uuid import UUID
+
+    from app.models import ModerationDecision, ModerationReviewer
+    from sqlalchemy import select
+
+    client, members = journey
+    sender, reporter, reviewer = members
+    assert client.get("/api/v1/moderation/access", headers=reporter[1]).json() == {
+        "reviewer": False
+    }
+    message = client.post(
+        "/api/v1/members/" + reporter[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic reviewer evidence"},
+    ).json()["id"]
+    report = client.post(
+        "/api/v1/reports",
+        headers=reporter[1],
+        json={"source_type": "DIRECT_MESSAGE", "source_id": message, "reason": "SPAM"},
+    ).json()["id"]
+    endpoint = "/api/v1/moderation/reports/" + report + "/decision"
+    decision = {"outcome": "DISMISSED", "note": "Synthetic review completed"}
+    assert client.get("/api/v1/moderation/reports", headers=reporter[1]).status_code == 403
+    assert client.post(endpoint, headers=reporter[1], json=decision).status_code == 403
+
+    async def grant():
+        async with client.app.state.session_factory() as session:
+            for user in (reporter, reviewer):
+                session.add(ModerationReviewer(user_id=UUID(user[0])))
+            await session.commit()
+
+    client.portal.call(grant)
+    assert client.get("/api/v1/moderation/access", headers=reviewer[1]).json() == {"reviewer": True}
+    assert (
+        client.get("/api/v1/moderation/reports", headers=reporter[1]).json()[0]["can_review"]
+        is False
+    )
+    assert (
+        client.get("/api/v1/moderation/reports", headers=reviewer[1]).json()[0]["can_review"]
+        is True
+    )
+    assert client.post(endpoint, headers=reporter[1], json=decision).status_code == 403
+    assert (
+        client.post(
+            endpoint, headers=reviewer[1], json={"outcome": "DISMISSED", "note": "     "}
+        ).status_code
+        == 422
+    )
+    assert client.post(endpoint, headers=reviewer[1], json=decision).status_code == 200
+    assert client.post(endpoint, headers=reviewer[1], json=decision).status_code == 404
+    assert client.get("/api/v1/moderation/reports", headers=reviewer[1]).json() == []
+
+    async def audit():
+        async with client.app.state.session_factory() as session:
+            rows = list(
+                await session.scalars(
+                    select(ModerationDecision).where(ModerationDecision.report_id == UUID(report))
+                )
+            )
+            assert len(rows) == 1
+            assert str(rows[0].reviewer_id) == reviewer[0]
+            assert rows[0].note == decision["note"]
+
+    client.portal.call(audit)
+
+
+def test_local_demo_refresh_preserves_demo_routing_flags(journey, monkeypatch):
+    client, members = journey
+    monkeypatch.setenv("DEV_AUTH_BYPASS_ENABLED", "true")
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    get_settings.cache_clear()
+    created = client.post("/api/v1/auth/dev/session")
+    assert created.status_code == 200, created.text
+    assert created.json()["local_demo"] is True
+    refreshed = client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": created.json()["refresh_token"]}
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["onboarding_complete"] is True
+    assert refreshed.json()["local_demo"] is True
+    monkeypatch.setenv("DEV_AUTH_BYPASS_ENABLED", "false")
+    get_settings.cache_clear()
+    assert client.post("/api/v1/auth/dev/session").status_code == 404
+    refreshed_again = client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": refreshed.json()["refresh_token"]}
+    )
+    assert refreshed_again.json()["local_demo"] is False
+    assert refreshed_again.json()["onboarding_complete"] is False
+
+
+@pytest.mark.parametrize("outcome", ["ESCALATED", "SUSPENDED"])
+def test_reviewer_escalation_and_suspension_effects(journey, outcome):
+    from uuid import UUID
+
+    from app.models import ModerationReviewer
+
+    client, members = journey
+    sender, reporter, reviewer = members
+    message = client.post(
+        "/api/v1/members/" + reporter[0] + "/messages",
+        headers=sender[1],
+        json={"body": "Synthetic outcome check"},
+    ).json()["id"]
+    report = client.post(
+        "/api/v1/reports",
+        headers=reporter[1],
+        json={"source_type": "DIRECT_MESSAGE", "source_id": message, "reason": "SPAM"},
+    ).json()["id"]
+
+    async def grant():
+        async with client.app.state.session_factory() as session:
+            session.add(ModerationReviewer(user_id=UUID(reviewer[0])))
+            await session.commit()
+
+    client.portal.call(grant)
+    decision = client.post(
+        "/api/v1/moderation/reports/" + report + "/decision",
+        headers=reviewer[1],
+        json={"outcome": outcome, "note": "Synthetic outcome verification"},
+    )
+    assert decision.status_code == 200, decision.text
+    assert decision.json()["status"] == outcome
+    assert client.get("/api/v1/auth/me", headers=sender[1]).status_code == (
+        401 if outcome == "SUSPENDED" else 200
+    )
+    assert client.get("/api/v1/auth/me", headers=reporter[1]).status_code == 200
