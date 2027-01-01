@@ -16,6 +16,7 @@ from app.models import (
     BridgeNotification,
     BridgeUser,
     Cohort,
+    CohortComment,
     CohortMembership,
     CohortModerationAction,
     CohortPost,
@@ -395,3 +396,31 @@ async def moderation_history(
         }
         for row in rows
     ]
+
+
+@router.post("/cohorts/{cohort_id}/comments/{comment_id}/moderate")
+async def moderate_comment(
+    cohort_id: UUID,
+    comment_id: UUID,
+    body: PostAction,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await session.get(Cohort, cohort_id, with_for_update=True)
+    await membership(session, cohort_id, member.user.id, moderator=True)
+    comment = await session.get(CohortComment, comment_id, with_for_update=True)
+    post = await session.get(CohortPost, comment.post_id) if comment else None
+    if not comment or not post or post.cohort_id != cohort_id:
+        raise HTTPException(404, detail="Comment unavailable")
+    comment.hidden_at = datetime.now(UTC) if body.action == "hide" else None
+    session.add(
+        CohortModerationAction(
+            cohort_id=cohort_id,
+            actor_id=member.user.id,
+            target_id=comment_id,
+            action="comment_" + body.action,
+            reason=body.reason,
+        )
+    )
+    await session.commit()
+    return {"status": "hidden" if comment.hidden_at else "visible"}

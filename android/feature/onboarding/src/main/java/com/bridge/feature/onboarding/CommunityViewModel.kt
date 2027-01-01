@@ -280,6 +280,15 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
         refreshCohort(cohort.id)
         true to { s, _ -> s }
     }
+    fun reportContent(type: String, id: String, reason: String, details: String?) = mutate("Report sent for review.") {
+        repository.reportContent(type, id, reason, details)
+        true to { s, _ -> s }
+    }
+    fun moderateCohortComment(cohort: CohortDto, comment: String, action: String, reason: String) = mutate("Comment moderation saved.") {
+        repository.moderateCohortComment(cohort.id, comment, action, reason)
+        refreshCohort(cohort.id)
+        true to { s, _ -> s }
+    }
     fun moderateCohortPost(cohort: CohortDto, post: String, action: String, reason: String) = mutate("Moderation action saved.") {
         repository.moderateCohortPost(cohort.id, post, action, reason)
         refreshCohort(cohort.id)

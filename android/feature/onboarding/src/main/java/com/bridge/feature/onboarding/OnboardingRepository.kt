@@ -126,6 +126,8 @@ class OnboardingRepository @Inject constructor(
     suspend fun cohortRequests(id: String) = authorized { api.cohortRequests(it, id) }
     suspend fun cohortAudit(id: String) = authorized { api.cohortAudit(it, id) }
     suspend fun manageCohortMember(id: String, user: String, action: String) = authorized { api.manageCohortMember(it, id, user, com.bridge.core.network.CohortActionDto(action)) }
+    suspend fun reportContent(type: String, id: String, reason: String, details: String?) = authorized { api.reportContent(it, com.bridge.core.network.ContentReportDto(type, id, reason, details)) }
+    suspend fun moderateCohortComment(id: String, comment: String, action: String, reason: String) = authorized { api.moderateCohortComment(it, id, comment, com.bridge.core.network.CohortActionDto(action, reason)) }
     suspend fun moderateCohortPost(id: String, post: String, action: String, reason: String) = authorized { api.moderateCohortPost(it, id, post, com.bridge.core.network.CohortActionDto(action, reason)) }
     suspend fun loadCohortPosts(id: String): List<CohortPostDto> = authorized { api.cohortPosts(it, id) }
     suspend fun createCohortPost(id: String, body: String): CohortPostDto = authorized { api.createCohortPost(it, id, CohortPostCreateDto(body)) }

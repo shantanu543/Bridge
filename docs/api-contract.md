@@ -153,4 +153,25 @@ or transfer ownership. Removed members need an explicit new invitation to return
 POST /cohorts/{id}/posts/{post}/moderate accepts action hide or restore and a reason.
 GET /cohorts/{id}/moderation returns an audit history to active moderators. Hiding
 preserves the database record while excluding the post and its discussion from
-member access. This endpoint does not yet moderate individual comments.
+member access. Individual comments use the endpoint documented below.
+
+
+## Content safety
+
+POST /cohorts/{id}/comments/{comment}/moderate accepts action hide/restore and a
+nonempty reason. Active moderators only; the comment must belong to that Cohort.
+Hidden comments are excluded from discussions, with audit actions comment_hide and
+comment_restore. Audit history allows restoration without exposing hidden text.
+
+POST /reports accepts source_type (COHORT_POST, COHORT_COMMENT, POD_MESSAGE,
+POD_RESOURCE), source_id, reason (HARASSMENT, SPAM, IMPERSONATION, INAPPROPRIATE,
+OTHER) and optional details (max 2000). The server derives the author and verifies
+content visibility and active membership. Missing/inaccessible/blocked content returns
+404, own content 422, and more than five accepted submissions per minute 429.
+Success is 201 with id/status. Reviewer-only GET /moderation/reports includes source
+metadata and a minimal text/link evidence snapshot. Ordinary members cannot read it.
+
+Cohort post/comment responses include is_mine. Shared content queries apply two-way
+blocks before result limits; inaccessible parent posts also deny discussion/comment/
+reaction access. Pod messages/resources are filtered likewise. New group notifications
+skip blocked recipients; group membership and administrative rosters are retained.

@@ -46,6 +46,9 @@ async def queue(
         {
             "id": r.id,
             "reported_id": r.reported_id,
+            "source_type": r.source_type,
+            "source_id": r.source_id,
+            "evidence": r.evidence,
             "reason": r.reason,
             "details": r.details,
             "created_at": r.created_at,

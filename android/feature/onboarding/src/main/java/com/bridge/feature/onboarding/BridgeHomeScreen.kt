@@ -429,8 +429,29 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
     var adminOpen by rememberSaveable(cohort.id) { mutableStateOf(false) }
     var leaveConfirm by rememberSaveable(cohort.id) { mutableStateOf(false) }
     var memberAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reason by remember { mutableStateOf("") }
+    var reportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reportDetails by remember { mutableStateOf("") }
+    var reportReason by remember { mutableStateOf("SPAM") }
+    var commentAction by remember { mutableStateOf<Pair<String, String>?>(null) }
+    commentAction?.let { (id, action) ->
+        AlertDialog(onDismissRequest = { commentAction = null }, title = { Text("Moderate comment") },
+            text = { OutlinedTextField(reason, { reason = it.take(2000) }, label = { Text("Reason") }) },
+            confirmButton = { TextButton(enabled = !state.saving && reason.isNotBlank(), onClick = { viewModel.moderateCohortComment(cohort, id, action, reason); commentAction = null }) { Text("Confirm") } },
+            dismissButton = { TextButton(onClick = { commentAction = null }) { Text("Cancel") } })
+    }
+    reportTarget?.let { (type, id) ->
+        AlertDialog(onDismissRequest = { reportTarget = null }, title = { Text("Report content") },
+            text = { Column {
+                listOf("SPAM", "HARASSMENT", "INAPPROPRIATE", "OTHER").forEach { choice ->
+                    TextButton(onClick = { reportReason = choice }) { Text((if (choice == reportReason) "✓ " else "") + choice) }
+                }
+                OutlinedTextField(reportDetails, { reportDetails = it.take(2000) }, label = { Text("Details (optional)") })
+            } },
+            confirmButton = { TextButton(enabled = !state.saving, onClick = { viewModel.reportContent(type, id, reportReason, reportDetails.ifBlank { null }); reportTarget = null }) { Text("Send report") } },
+            dismissButton = { TextButton(onClick = { reportTarget = null }) { Text("Cancel") } })
+    }
     var postAction by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var reason by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable(cohort.id) { mutableStateOf("") }
     memberAction?.let { (user, action) ->
         AlertDialog(onDismissRequest = { memberAction = null }, title = { Text("Confirm " + action + "?") },
@@ -491,6 +512,7 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
             item { Text("Moderation history", style = MaterialTheme.typography.titleMedium) }
             items(state.cohortAudit, key = { "audit-" + it.id }) { audit ->
                 Text(audit.action + " · " + audit.reason, style = MaterialTheme.typography.bodySmall)
+                if (audit.action == "comment_hide") TextButton(onClick = { reason = ""; commentAction = audit.targetId to "restore" }) { Text("Restore comment") }
                 if (audit.action == "hide") TextButton(onClick = { reason = ""; postAction = audit.targetId to "restore" }) { Text("Restore post") }
             }
         }
@@ -501,13 +523,20 @@ private fun ColumnScope.CohortDiscussionContent(state: CommunityState, viewModel
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(item.body)
+                    if (!item.isMine) TextButton(onClick = { reportDetails = ""; reportTarget = "COHORT_POST" to item.id }) { Text("Report post") }
                     Row {
                         TextButton(onClick = { expanded = !expanded; if (expanded) viewModel.loadDiscussion(item.id) }) { Text(if (expanded) "Close discussion" else "Discussion") }
                         if (cohort.role == "MODERATOR") TextButton(onClick = { reason = ""; postAction = item.id to "hide" }) { Text("Hide post") }
                     }
                     if (expanded && discussion != null) {
                         TextButton(enabled = !state.saving, onClick = { viewModel.reactToPost(item.id, !discussion.reacted) }) { Text((if (discussion.reacted) "Unlike" else "Like") + " · " + discussion.reactions) }
-                        discussion.comments.forEach { Text(it.body, Modifier.padding(vertical = 4.dp)) }
+                        discussion.comments.forEach { reply ->
+                            Text(reply.body, Modifier.padding(vertical = 4.dp))
+                            Row {
+                                if (!reply.isMine) TextButton(onClick = { reportDetails = ""; reportTarget = "COHORT_COMMENT" to reply.id }) { Text("Report comment") }
+                                if (cohort.role == "MODERATOR") TextButton(onClick = { reason = ""; commentAction = reply.id to "hide" }) { Text("Hide comment") }
+                            }
+                        }
                         OutlinedTextField(comment, { comment = it }, label = { Text("Comment") })
                         Button(enabled = !state.saving && comment.isNotBlank(), onClick = { viewModel.commentOnPost(item.id, comment) { comment = "" } }) { Text("Reply") }
                     }

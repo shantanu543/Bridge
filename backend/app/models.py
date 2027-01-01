@@ -600,6 +600,11 @@ class MemberReport(Base):
         ForeignKey("bridge_users.id", ondelete="CASCADE"),
         nullable=False,
     )
+    source_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PROFILE", server_default="PROFILE"
+    )
+    source_id: Mapped[UUID | None] = mapped_column(PostgresUUID(as_uuid=True))
+    evidence: Mapped[dict | None] = mapped_column(JSONB)
     reason: Mapped[str] = mapped_column(String(40), nullable=False)
     details: Mapped[str | None] = mapped_column(String(2000))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
@@ -707,6 +712,7 @@ class CohortComment(Base):
         ForeignKey("bridge_users.id", ondelete="CASCADE"),
         nullable=False,
     )
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

@@ -780,3 +780,152 @@ def test_concurrent_cohort_joins_do_not_duplicate_membership(journey):
     roster = client.get(base + "/members", headers=owner[1]).json()
     assert len(roster) == 2
     assert sum(row["user_id"] == guest[0] for row in roster) == 1
+
+
+def test_content_reports_and_comment_moderation(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    base = (
+        "/api/v1/cohorts/"
+        + client.post(
+            "/api/v1/cohorts",
+            headers=owner[1],
+            json={
+                "name": "Safety test cohort",
+                "topic": "Testing",
+                "description": "Synthetic content safety checks.",
+            },
+        ).json()["id"]
+    )
+    assert client.post(base + "/join", headers=guest[1]).status_code == 200
+    post = client.post(
+        base + "/posts", headers=owner[1], json={"body": "Synthetic post evidence"}
+    ).json()["id"]
+    comment = client.post(
+        "/api/v1/cohort-posts/" + post + "/comments",
+        headers=guest[1],
+        json={"body": "Synthetic comment evidence"},
+    ).json()["id"]
+    report = {"source_type": "COHORT_COMMENT", "source_id": comment, "reason": "SPAM"}
+    assert client.post("/api/v1/reports", headers=outsider[1], json=report).status_code == 404
+    assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 422
+    result = client.post("/api/v1/reports", headers=owner[1], json=report)
+    assert result.status_code == 201, result.text
+    assert client.get("/api/v1/moderation/reports", headers=owner[1]).status_code == 403
+    endpoint = base + "/comments/" + comment + "/moderate"
+    action = {"action": "hide", "reason": "Synthetic moderation check"}
+    assert client.post(endpoint, headers=guest[1], json=action).status_code == 403
+    assert client.post(endpoint, headers=owner[1], json=action).status_code == 200
+    discussion = "/api/v1/cohort-posts/" + post + "/discussion"
+    assert client.get(discussion, headers=guest[1]).json()["comments"] == []
+    assert client.post("/api/v1/reports", headers=owner[1], json=report).status_code == 404
+    action["action"] = "restore"
+    assert client.post(endpoint, headers=owner[1], json=action).status_code == 200
+    assert len(client.get(discussion, headers=guest[1]).json()["comments"]) == 1
+    audit = client.get(base + "/moderation", headers=owner[1]).json()
+    assert {r["action"] for r in audit} == {"comment_hide", "comment_restore"}
+
+    async def inspect_report():
+        from app.models import MemberReport, ModerationReviewer
+
+        async with client.app.state.session_factory() as session:
+            row = await session.get(MemberReport, __import__("uuid").UUID(result.json()["id"]))
+            assert str(row.reported_id) == guest[0]
+            assert row.evidence["body"] == "Synthetic comment evidence"
+            session.add(ModerationReviewer(user_id=__import__("uuid").UUID(outsider[0])))
+            await session.commit()
+
+    client.portal.call(inspect_report)
+    queue = client.get("/api/v1/moderation/reports", headers=outsider[1]).json()
+    assert queue[0]["source_id"] == comment
+    assert queue[0]["evidence"]["body"] == "Synthetic comment evidence"
+
+
+def test_two_way_blocks_filter_shared_cohort_content(journey):
+    client, members = journey
+    owner, guest, neutral = members
+    base = (
+        "/api/v1/cohorts/"
+        + client.post(
+            "/api/v1/cohorts",
+            headers=owner[1],
+            json={
+                "name": "Shared block test",
+                "topic": "Testing",
+                "description": "Synthetic shared content block checks.",
+            },
+        ).json()["id"]
+    )
+    for member in (guest, neutral):
+        assert client.post(base + "/join", headers=member[1]).status_code == 200
+    post = client.post(base + "/posts", headers=owner[1], json={"body": "Owner post"}).json()["id"]
+    neutral_post = client.post(
+        base + "/posts", headers=neutral[1], json={"body": "Neutral post"}
+    ).json()["id"]
+    client.post(
+        "/api/v1/cohort-posts/" + neutral_post + "/comments",
+        headers=owner[1],
+        json={"body": "Owner comment"},
+    )
+    assert (
+        client.post("/api/v1/members/" + owner[0] + "/block", headers=guest[1]).status_code == 204
+    )
+    assert {p["id"] for p in client.get(base + "/posts", headers=guest[1]).json()} == {neutral_post}
+    assert (
+        client.get("/api/v1/cohort-posts/" + post + "/discussion", headers=guest[1]).status_code
+        == 404
+    )
+    assert (
+        client.get("/api/v1/cohort-posts/" + neutral_post + "/discussion", headers=guest[1]).json()[
+            "comments"
+        ]
+        == []
+    )
+    assert len(client.get(base + "/posts", headers=neutral[1]).json()) == 2
+    client.post(base + "/posts", headers=guest[1], json={"body": "Guest post"})
+    assert len(client.get(base + "/posts", headers=owner[1]).json()) == 2
+
+
+def test_private_pod_reporting_blocks_and_report_rate_limit(journey):
+    client, members = journey
+    owner, guest, outsider = members
+    base = (
+        "/api/v1/pods/"
+        + client.post(
+            "/api/v1/pods",
+            headers=owner[1],
+            json={"name": "Safety Pod", "goal": "Synthetic private content safety checks"},
+        ).json()["id"]
+    )
+    invitation = client.post(base + "/invitations/" + guest[0], headers=owner[1]).json()["id"]
+    assert (
+        client.post(
+            "/api/v1/pod-invitations/" + invitation + "/decision",
+            headers=guest[1],
+            json={"decision": "ACCEPTED"},
+        ).status_code
+        == 200
+    )
+    message = client.post(
+        base + "/messages", headers=owner[1], json={"body": "Synthetic private message"}
+    ).json()["id"]
+    resource = client.post(
+        base + "/resources",
+        headers=owner[1],
+        json={"title": "Synthetic resource", "url": "https://example.com/test"},
+    ).json()["id"]
+    for kind, identifier in (("POD_MESSAGE", message), ("POD_RESOURCE", resource)):
+        report = {"source_type": kind, "source_id": identifier, "reason": "SPAM"}
+        assert client.post("/api/v1/reports", headers=outsider[1], json=report).status_code == 404
+        assert client.post("/api/v1/reports", headers=owner[1], json=report).status_code == 422
+        assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 201
+    for _ in range(3):
+        assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 201
+    assert client.post("/api/v1/reports", headers=guest[1], json=report).status_code == 429
+    assert (
+        client.post("/api/v1/members/" + owner[0] + "/block", headers=guest[1]).status_code == 204
+    )
+    assert client.get(base + "/messages", headers=guest[1]).json() == []
+    assert client.get(base + "/resources", headers=guest[1]).json() == []
+    client.post(base + "/messages", headers=guest[1], json={"body": "Synthetic reverse direction"})
+    assert len(client.get(base + "/messages", headers=owner[1]).json()) == 1

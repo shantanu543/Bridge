@@ -32,6 +32,7 @@ from app.models import (
     ReferralPreference,
     ReferralRequest,
 )
+from app.services.content_safety import blocked_users
 
 router = APIRouter(tags=["Community", "Chat", "Pods", "Referrals", "Safety"])
 
@@ -135,13 +136,23 @@ async def cohort_posts(
     posts = list(
         await session.scalars(
             select(CohortPost)
-            .where(CohortPost.cohort_id == cohort_id, CohortPost.hidden_at.is_(None))
+            .where(
+                CohortPost.cohort_id == cohort_id,
+                CohortPost.hidden_at.is_(None),
+                CohortPost.author_id.not_in(blocked_users(member.user.id)),
+            )
             .order_by(CohortPost.created_at.desc())
             .limit(100)
         )
     )
     return [
-        {"id": row.id, "author_id": row.author_id, "body": row.body, "created_at": row.created_at}
+        {
+            "id": row.id,
+            "author_id": row.author_id,
+            "is_mine": row.author_id == member.user.id,
+            "body": row.body,
+            "created_at": row.created_at,
+        }
         for row in posts
     ]
 
@@ -176,6 +187,7 @@ async def create_cohort_post(
                 CohortMembership.cohort_id == cohort_id,
                 CohortMembership.user_id != member.user.id,
                 CohortMembership.status == "ACTIVE",
+                CohortMembership.user_id.not_in(blocked_users(member.user.id)),
             )
         )
     )
@@ -196,6 +208,7 @@ async def create_cohort_post(
     return {
         "id": row.id,
         "author_id": row.author_id,
+        "is_mine": True,
         "body": row.body,
         "created_at": row.created_at,
     }
@@ -217,7 +230,13 @@ async def _accessible_post(session: AsyncSession, post_id: UUID, user_id: UUID) 
             )
         )
     )
-    if post is None or post.hidden_at is not None or membership is None:
+    blocked = set(await session.scalars(blocked_users(user_id)))
+    if (
+        post is None
+        or post.hidden_at is not None
+        or membership is None
+        or post.author_id in blocked
+    ):
         raise HTTPException(
             404, detail={"code": "post_unavailable", "message": "Discussion unavailable."}
         )
@@ -233,12 +252,21 @@ async def post_discussion(
     await _accessible_post(session, post_id, member.user.id)
     comments = await session.scalars(
         select(CohortComment)
-        .where(CohortComment.post_id == post_id)
+        .where(
+            CohortComment.post_id == post_id,
+            CohortComment.hidden_at.is_(None),
+            CohortComment.author_id.not_in(blocked_users(member.user.id)),
+        )
         .order_by(CohortComment.created_at)
         .limit(100)
     )
     count = await session.scalar(
-        select(func.count()).select_from(CohortReaction).where(CohortReaction.post_id == post_id)
+        select(func.count())
+        .select_from(CohortReaction)
+        .where(
+            CohortReaction.post_id == post_id,
+            CohortReaction.user_id.not_in(blocked_users(member.user.id)),
+        )
     )
     reacted = await session.scalar(
         select(CohortReaction.id).where(
@@ -246,7 +274,15 @@ async def post_discussion(
         )
     )
     return {
-        "comments": [{"id": c.id, "author_id": c.author_id, "body": c.body} for c in comments],
+        "comments": [
+            {
+                "id": c.id,
+                "author_id": c.author_id,
+                "is_mine": c.author_id == member.user.id,
+                "body": c.body,
+            }
+            for c in comments
+        ],
         "reactions": count or 0,
         "reacted": reacted is not None,
     }
@@ -265,7 +301,12 @@ async def comment_on_post(
     )
     session.add(row)
     await session.commit()
-    return {"id": row.id, "author_id": row.author_id, "body": row.body}
+    return {
+        "id": row.id,
+        "author_id": row.author_id,
+        "is_mine": row.author_id == member.user.id,
+        "body": row.body,
+    }
 
 
 @router.put("/cohort-posts/{post_id}/reaction")
@@ -595,7 +636,10 @@ async def pod_resources(
         )
     rows = await session.scalars(
         select(PodResource)
-        .where(PodResource.pod_id == pod_id)
+        .where(
+            PodResource.pod_id == pod_id,
+            PodResource.author_id.not_in(blocked_users(member.user.id)),
+        )
         .order_by(PodResource.created_at.desc())
     )
     return [{"id": r.id, "title": r.title, "url": r.url} for r in rows]
@@ -668,7 +712,10 @@ async def pod_messages(
     rows = list(
         await session.scalars(
             select(PodMessage)
-            .where(PodMessage.pod_id == pod_id)
+            .where(
+                PodMessage.pod_id == pod_id,
+                PodMessage.sender_id.not_in(blocked_users(member.user.id)),
+            )
             .order_by(PodMessage.created_at.desc())
             .limit(100)
         )
@@ -705,7 +752,9 @@ async def send_pod_message(
     recipient_ids = list(
         await session.scalars(
             select(PodMembership.user_id).where(
-                PodMembership.pod_id == pod_id, PodMembership.user_id != member.user.id
+                PodMembership.pod_id == pod_id,
+                PodMembership.user_id != member.user.id,
+                PodMembership.user_id.not_in(blocked_users(member.user.id)),
             )
         )
     )
@@ -988,3 +1037,63 @@ async def report_member(
     session.add(row)
     await session.commit()
     return {"id": row.id, "status": row.status, "message": "Your report has been sent for review."}
+
+
+class ContentReport(ReportCreate):
+    source_type: str = Field(pattern="^(COHORT_POST|COHORT_COMMENT|POD_MESSAGE|POD_RESOURCE)$")
+    source_id: UUID
+
+
+@router.post("/reports", status_code=201)
+async def report_content(
+    body: ContentReport,
+    member: AuthenticatedMember = Depends(get_authenticated_member),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    from app.api.chat import throttle
+
+    models = {
+        "COHORT_POST": CohortPost,
+        "COHORT_COMMENT": CohortComment,
+        "POD_MESSAGE": PodMessage,
+        "POD_RESOURCE": PodResource,
+    }
+    row = await session.get(models[body.source_type], body.source_id)
+    if row is None:
+        raise HTTPException(404, detail="Content unavailable")
+    if isinstance(row, (CohortPost, CohortComment)):
+        post = await _accessible_post(
+            session, row.id if isinstance(row, CohortPost) else row.post_id, member.user.id
+        )
+        if isinstance(row, CohortComment) and row.hidden_at is not None:
+            raise HTTPException(404, detail="Content unavailable")
+        author = row.author_id
+        evidence = {"body": row.body, "cohort_id": str(post.cohort_id)}
+    else:
+        assert isinstance(row, (PodMessage, PodResource))
+        if not await session.scalar(_pod_member_query(row.pod_id, member.user.id)):
+            raise HTTPException(404, detail="Content unavailable")
+        author = row.sender_id if isinstance(row, PodMessage) else row.author_id
+        evidence = (
+            {"body": row.body}
+            if isinstance(row, PodMessage)
+            else {"title": row.title, "url": row.url}
+        )
+        evidence["pod_id"] = str(row.pod_id)
+    if author in set(await session.scalars(blocked_users(member.user.id))):
+        raise HTTPException(404, detail="Content unavailable")
+    if author == member.user.id:
+        raise HTTPException(422, detail="You cannot report your own content")
+    await throttle(session, member.user.id, "content_report", 5)
+    report = MemberReport(
+        reporter_id=member.user.id,
+        reported_id=author,
+        source_type=body.source_type,
+        source_id=body.source_id,
+        evidence=evidence,
+        reason=body.reason,
+        details=body.details,
+    )
+    session.add(report)
+    await session.commit()
+    return {"id": report.id, "status": report.status}

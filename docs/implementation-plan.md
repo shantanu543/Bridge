@@ -33,11 +33,11 @@ Implemented locally: persistent direct messages, accepted-connection checks on r
 
 ## Phase 5 — Cohorts (in progress)
 
-Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Implemented: member-only comments and reactions. Implemented: member directory, public open/approval/invitation policies, private invitation-only Cohorts, join request review, member removal, moderator management, ownership transfer, leave, and audited post hide/restore. Comment moderation, content reporting and broader scoped moderation review remain.
+Implemented locally: public directory, create/join, persistent member posts, and membership checks for discussions. Implemented: member-only comments and reactions. Implemented: member directory, public open/approval/invitation policies, private invitation-only Cohorts, join request review, member removal, moderator management, ownership transfer, leave, and audited post hide/restore. Implemented: individual comment hide/restore and Cohort content reports with reviewer-only evidence. Broader scoped moderation review remains.
 
 ## Phase 6 — Pods (in progress)
 
-Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Implemented: member management/admin transfer, resources and archive controls. Remaining: shared-block handling inside Pods and broader lifecycle verification.
+Implemented locally: private-by-default creation, optional discoverable join, transactional 10-member join cap, expiry, read-only behavior after expiry, member-only persistent chat, and native create/list/chat screens. Implemented: admin invitations to accepted connections, recipient acceptance/decline, and capacity checks on acceptance. Implemented: member management/admin transfer, resources and archive controls. Implemented: two-way block filtering for Pod messages/resources and suppression of new notifications between blocked members. Remaining: Pod report buttons, roster treatment and broader lifecycle verification.
 
 ## Phase 7 — Ask for Referral (in progress)
 
@@ -159,5 +159,24 @@ on the Cohort row and preserve a single membership.
 Android includes policy selection, My Cohorts filtering, member lists, join request
 review, invitations to connections, member/moderator controls, ownership transfer and
 post moderation history. Creation/post drafts remain available after failed requests.
-Comment moderation, cohort-specific reports and shared-block content filtering remain
-separate work. Existing private/public profile field rules apply to member names.
+Individual comment moderation, Cohort reports and shared-content block filtering were added in the content safety iteration below. Existing private/public profile field rules apply to member names.
+
+
+## Content safety verified on 2027-01-02
+
+Android Cohort discussions offer report actions for other members' posts/comments,
+moderator comment hide controls and comment restoration from the audit history.
+Reports resolve the author server-side and preserve a bounded evidence snapshot for
+explicitly authorized reviewers. Membership, parent-post visibility, self-report and
+two-way block checks apply. Group content reports are limited to five per minute.
+
+Cohort posts/comments/reaction totals and Pod messages/resources exclude blocked
+members in both directions. Direct discussion IDs cannot bypass the block. New
+Cohort/Pod notifications are suppressed between blocked members; existing notifications
+are not deleted. Group membership and administrative member rosters are retained.
+
+Remaining: Android report actions for Pod messages/resources (API implemented),
+content-specific direct-message/referral reports, report deduplication, roster UX for
+blocked members and a native reviewer console. Existing member/profile reports remain
+available. Production/legal/provider dependencies remain as documented earlier.
+See content-safety-test-results.md for verification details.

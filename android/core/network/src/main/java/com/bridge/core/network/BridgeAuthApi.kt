@@ -329,7 +329,10 @@ data class CohortAuditDto(val id: String, val action: String, @SerialName("targe
 data class CohortPostCreateDto(val body: String)
 
 @Serializable
-data class CohortPostDto(val id: String, @SerialName("author_id") val authorId: String, val body: String)
+data class CohortPostDto(val id: String, @SerialName("author_id") val authorId: String, val body: String, @SerialName("is_mine") val isMine: Boolean = false)
+
+@Serializable
+data class ContentReportDto(@SerialName("source_type") val sourceType: String, @SerialName("source_id") val sourceId: String, val reason: String, val details: String?)
 
 @Serializable
 data class CohortDiscussionDto(val comments: List<CohortPostDto>, val reactions: Int, val reacted: Boolean)
@@ -584,6 +587,12 @@ interface BridgeAuthApi {
 
     @POST("api/v1/cohorts/{id}/members/{user}")
     suspend fun manageCohortMember(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("user") user: String, @Body action: CohortActionDto): CohortStatusDto
+
+    @POST("reports")
+    suspend fun reportContent(@Header("Authorization") authorization: String, @Body report: ContentReportDto): CohortStatusDto
+
+    @POST("cohorts/{id}/comments/{comment}/moderate")
+    suspend fun moderateCohortComment(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("comment") comment: String, @Body action: CohortActionDto): CohortStatusDto
 
     @POST("api/v1/cohorts/{id}/posts/{post}/moderate")
     suspend fun moderateCohortPost(@Header("Authorization") authorization: String, @retrofit2.http.Path("id") id: String, @retrofit2.http.Path("post") post: String, @Body action: CohortActionDto): CohortStatusDto
