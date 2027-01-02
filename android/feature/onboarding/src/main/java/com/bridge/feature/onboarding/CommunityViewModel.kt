@@ -95,7 +95,7 @@ class CommunityViewModel @Inject constructor(private val repository: OnboardingR
                 val quota = repository.loadReferralQuota()
                 CommunityState(reviewer = reviewer, intents = intents, members = members, connections = connections, cohorts = cohorts, pods = pods, conversations = conversations, referrals = referrals, referralQuota = quota)
             }.onSuccess { loaded ->
-                mutableState.value = loaded
+                mutableState.value = loaded.copy(liveConnected = mutableState.value.liveConnected)
             }.onFailure { error ->
                 mutableState.value = mutableState.value.copy(loading = false, error = error.message ?: "Bridge could not load right now.")
             }
