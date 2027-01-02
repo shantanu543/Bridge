@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -20,6 +22,17 @@ android {
         .orElse(providers.environmentVariable("BRIDGE_GOOGLE_SERVER_CLIENT_ID"))
         .getOrElse("")
 
+    val devApiBaseUrl = providers.gradleProperty("bridge.dev.apiBaseUrl")
+        .orElse(providers.environmentVariable("BRIDGE_DEV_API_BASE_URL"))
+        .getOrElse("http://10.0.2.2:8001/")
+        .trim().trimEnd('/') + "/"
+    val devApiUri = URI(devApiBaseUrl)
+    require(devApiUri.scheme in listOf("http", "https") && devApiUri.host != null &&
+        devApiUri.rawUserInfo == null && devApiUri.rawQuery == null && devApiUri.rawFragment == null &&
+        devApiUri.path == "/" && (devApiUri.port == -1 || devApiUri.port in 1..65535)) {
+        "bridge.dev.apiBaseUrl must be an HTTP(S) server root URL without credentials, query or fragment."
+    }
+
     defaultConfig {
         applicationId = "com.bridge.app"
         minSdk = 26
@@ -38,7 +51,7 @@ android {
             resValue("string", "google_server_client_id", googleServerClientId)
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             buildConfigField("String", "ENVIRONMENT", "\"dev\"")
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8001/\"")
+            buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
             buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$googleServerClientId\"")
             buildConfigField("boolean", "ALLOW_LOCAL_DEMO", "true")
         }

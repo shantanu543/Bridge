@@ -5,3 +5,7 @@ org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
 kotlin.daemon.jvmargs=-Xmx2g
 # This is the Google OAuth Web client ID used to mint ID tokens for the Bridge API.
 bridge.google.serverClientId=REPLACE_WITH_GOOGLE_WEB_CLIENT_ID
+
+# Optional dev server override. Default is the Android emulator host bridge.
+# USB phone testing: use this value and adb reverse tcp:8001 tcp:8001.
+# bridge.dev.apiBaseUrl=http://127.0.0.1:8001/
